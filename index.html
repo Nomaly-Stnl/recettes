@@ -3063,7 +3063,7 @@ function renderSettings() {
       <div class="field"><label>Clé API Anthropic</label><input id="p-key" type="password" value="${esc(Prefs.get('apiKey'))}" placeholder="sk-ant-…" autocomplete="off"><div class="hint">Reste uniquement dans ce téléphone. Plafond conseillé : 5 € dans la console Anthropic.</div></div>
       <div class="field"><label>Modèle</label><input id="p-model" value="${esc(Prefs.get('model'))}"><div class="hint">Par défaut : claude-haiku-5-5 (le moins cher). Si l’import par lien échoue, essayez claude-sonnet-5-5.</div></div></div>
     <div class="box"><h3>Exemples</h3><button class="big-btn danger" id="del-demo">Supprimer les cartes d’exemple</button></div>
-    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v0.5 · données 100 % locales</p></div>`;
+    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v0.6 · données 100 % locales</p></div>`;
 }
 
 function bindMain() {
@@ -3444,6 +3444,55 @@ async function readCardImage(blob) {
   return { p, photo };
 }
 
+// Scanner intégré : lit un QR code de carte avec la caméra (gère aussi les grandes recettes)
+async function scanCard() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+  catch { previewSheet({ title: 'Caméra indisponible', body: '<p>Autorisez l’accès à la caméra pour Titi-Sti dans les paramètres du téléphone, puis réessayez.</p>', actions: [['ok', 'OK', 'sec']] }); return; }
+  let stop = false;
+  const el = document.createElement('div'); el.className = 'cook';
+  el.innerHTML = `<div class="cook-top"><b style="flex:1;font-size:1.1rem">Scanner une carte</b><button data-x>Fermer</button></div>
+    <div style="flex:1;position:relative;overflow:hidden;background:#000"><video playsinline muted style="width:100%;height:100%;object-fit:cover"></video>
+    <div style="position:absolute;inset:14% 7%;border:4px solid #fff;border-radius:24px;box-shadow:0 0 0 3000px rgba(0,0,0,.35)"></div></div>
+    <div style="padding:16px 18px calc(18px + env(safe-area-inset-bottom));text-align:center;color:#ccc">Visez le QR code de la carte, sur l’écran de l’autre téléphone. Rapprochez-vous si le code est très dense.</div>`;
+  pushScreen(el, () => { stop = true; stream.getTracks().forEach(t => t.stop()); });
+  el.querySelector('[data-x]').onclick = () => closeTop();
+  const video = el.querySelector('video'); video.srcObject = stream;
+  try { await video.play(); } catch { }
+  const det = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+  const ok = (v) => v && (v.startsWith('TS1:') || v.includes('#c='));
+  const tick = async () => {
+    if (stop) return;
+    let val = null;
+    try {
+      if (det) val = (await det.detect(video)).map(x => x.rawValue).find(ok) || null;
+      if (!val && typeof jsQR !== 'undefined' && video.videoWidth) {
+        // Centre de l'image en pleine résolution (là où l'utilisateur vise) : indispensable pour les QR très denses
+        const vw = video.videoWidth, vh = video.videoHeight, side = Math.min(vw, vh, 1400);
+        c.width = side; c.height = side; g.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, side, side);
+        const r = jsQR(g.getImageData(0, 0, side, side).data, side, side, { inversionAttempts: 'dontInvert' });
+        if (r && ok(r.data)) val = r.data;
+      }
+    } catch { }
+    if (val) {
+      closeTop(); try { navigator.vibrate?.(60); } catch { }
+      try { const p = val.startsWith('TS1:') ? await inflateObj(b45dec(val.slice(4))) : await unpackPayload(val.split('#c=')[1]); return handleIncoming(p); }
+      catch { return toast('QR code illisible, réessayez'); }
+    }
+    setTimeout(tick, 250);
+  };
+  tick();
+}
+// Menu « Carte reçue » : scanner, ou choisir l'image reçue (WhatsApp, mail…) / un fichier
+function receiveMenu() {
+  const el = sheet(`<h2>Ajouter une carte reçue</h2>
+    <button class="menu-item" data-a="scan">${ICONS.camera}<span>Scanner un QR code<small>Affiché sur l’autre téléphone (même les grandes recettes)</small></span></button>
+    <button class="menu-item" data-a="pick">${ICONS.file}<span>Choisir l’image de la carte<small>Reçue par WhatsApp, mail… (dossier WhatsApp Images ou Téléchargements)</small></span></button>
+    <p style="color:var(--muted);font-size:.88rem;margin:6px 4px 0">Astuce : dans WhatsApp, ouvrez l’image puis Partager → Titi-Sti.</p>`);
+  el.querySelector('[data-a=scan]').onclick = () => { closeTop(); scanCard(); };
+  el.querySelector('[data-a=pick]').onclick = () => { closeTop(); importFile(); };
+}
 async function shareCard(item) {
   const f = cardFace(item);
   const el = sheet(`<h2>Partager la carte</h2>
@@ -3465,10 +3514,12 @@ async function shareCard(item) {
     // 1) QR « en direct » (lien à scanner avec l'appareil photo, sans photo)
     const url = appBase() + '#c=' + await packPayload(cardPayload(item, withAv));
     const z = el.querySelector('#qrzone');
-    if (url.length <= QR_MAX && typeof qrcode !== 'undefined') {
-      try { const qr = qrcode(0, 'L'); qr.addData(url, 'Byte'); qr.make(); z.innerHTML = `<div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div><div class="card-meta" style="justify-content:center;text-align:center">À scanner avec l’appareil photo de l’autre téléphone (sans photo)</div>`; }
-      catch { z.innerHTML = '<b>Trop long pour un QR code en direct</b><div class="card-meta" style="justify-content:center">Utilisez « Partager ».</div>'; }
-    } else z.innerHTML = '<b>Trop long pour un QR code en direct</b><div class="card-meta" style="justify-content:center">Utilisez « Partager ».</div>';
+    try {
+      let qr, msg;
+      if (url.length <= QR_MAX) { qr = qrcode(0, 'L'); qr.addData(url, 'Byte'); qr.make(); msg = 'À scanner avec l’appareil photo de l’autre téléphone, ou dans Titi-Sti (+ → Scanner une carte). Sans photo.'; }
+      else { qr = qrcode(0, 'L'); qr.addData('TS1:' + b45enc(await deflateObj(cardPayload(item, withAv))), 'Alphanumeric'); qr.make(); msg = 'Grande recette : à scanner <b>dans Titi-Sti</b> (+ → Scanner une carte). Sans photo.'; }
+      z.innerHTML = `<div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div><div class="card-meta" style="justify-content:center;text-align:center">${msg}</div>`;
+    } catch { z.innerHTML = '<b>Trop long pour un QR code</b><div class="card-meta" style="justify-content:center">Utilisez « Partager ».</div>'; }
     // 2) Carte-image avec photo (ou fichier si la recette est trop longue)
     const slug = norm(f.title).replace(/ /g, '-').slice(0, 40) || 'carte';
     let blob = null; try { blob = await cardImage(item, withAv); } catch (e) { console.error(e); }
@@ -3515,7 +3566,7 @@ async function receiveBlob(blob) {
     if (res && res.p) return handleIncoming(res.p, res.photo);
     // Pas une carte Titi-Sti : on propose de l'analyser avec Claude
     const dataUrl = await compressImage(await fileToDataURL(blob));
-    const a = await previewSheet({ title: 'Image reçue', body: '<p>Ce n’est pas une carte Titi-Sti. Que voulez-vous en faire ?</p>',
+    const a = await previewSheet({ title: 'Image reçue', body: '<p>Aucune carte Titi-Sti détectée dans cette image. Si c’est une carte, essayez plutôt de scanner son QR code (+ → Carte reçue → Scanner). Sinon, Claude peut l’analyser :</p>',
       actions: [['r', 'Importer comme recette (Claude)'], ['b', 'Importer comme bouteille (Claude)'], ['no', 'Annuler', 'sec']] });
     if (a === 'r') { const j = await withLoading('Lecture de l’image…', () => askRecipePhotos([dataUrl])); if (j) editRecipe({ base: cleanRecipe(j), current: null }, '✨ Brouillon rempli par Claude : vérifiez avant d’enregistrer.'); }
     if (a === 'b') { const j = await withLoading('Lecture de l’étiquette…', () => askBottle([dataUrl])); if (j) editBottle({ base: cleanBottle(j), photo: dataUrl }, '✨ Brouillon rempli par Claude : vérifiez avant d’enregistrer.'); }
@@ -3563,14 +3614,14 @@ function addMenu() {
     const el = sheet(`<h2>Ajouter une bouteille</h2>
       <button class="menu-item" data-a="label">${ICONS.camera}<span>Photos de l’étiquette<small>Avant (+ arrière) : Claude remplit la fiche</small></span></button>
       <button class="menu-item" data-a="manual">${ICONS.pen}<span>Saisie manuelle</span></button>
-      <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Image de carte (galerie) ou fichier</small></span></button>`);
+      <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou l’image reçue par WhatsApp</small></span></button>`);
     el.querySelector('[data-a=label]').onclick = async () => {
       closeTop(); const shots = await scanLabels(); if (!shots) return;
       const j = await withLoading('Lecture de l’étiquette…', () => askBottle(shots));
       if (j) editBottle({ base: cleanBottle(j), photo: shots[0] }, '✨ Brouillon rempli par Claude : vérifiez avant d’enregistrer. La photo n°1 sert de photo de carte (modifiable).');
     };
     el.querySelector('[data-a=manual]').onclick = () => { closeTop(); editBottle({}); };
-    el.querySelector('[data-a=file]').onclick = () => { closeTop(); importFile(); };
+    el.querySelector('[data-a=file]').onclick = () => { closeTop(); receiveMenu(); };
     return;
   }
   const el = sheet(`<h2>Ajouter une recette</h2>
@@ -3578,12 +3629,12 @@ function addMenu() {
     <button class="menu-item" data-a="text">${ICONS.text}<span>Coller un texte<small>Message, note, page copiée</small></span></button>
     <button class="menu-item" data-a="photo">${ICONS.camera}<span>Photos / captures d’écran<small>Fiche manuscrite, livre, site qui bloque l’import</small></span></button>
     <button class="menu-item" data-a="manual">${ICONS.pen}<span>Saisie manuelle</span></button>
-    <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Image de carte (galerie) ou fichier</small></span></button>`);
+    <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou l’image reçue par WhatsApp</small></span></button>`);
   el.querySelector('[data-a=url]').onclick = () => { closeTop(); importUrl(); };
   el.querySelector('[data-a=text]').onclick = () => { closeTop(); importText(); };
   el.querySelector('[data-a=photo]').onclick = () => { closeTop(); importRecipePhotos(); };
   el.querySelector('[data-a=manual]').onclick = () => { closeTop(); editRecipe({ base: cleanRecipe({ title: '' }), current: null }); };
-  el.querySelector('[data-a=file]').onclick = () => { closeTop(); importFile(); };
+  el.querySelector('[data-a=file]').onclick = () => { closeTop(); receiveMenu(); };
 }
 function importUrl(prefill = '') {
   const el = sheet(`<h2>Importer depuis un lien</h2>

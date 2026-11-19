@@ -1,5 +1,5 @@
 // Service worker : met l'appli en cache (hors connexion) et reçoit les partages Android vers Titi-Sti.
-const CACHE = 'titi-sti-v8';
+const CACHE = 'titi-sti-v9';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -28,7 +28,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Réseau d'abord (mises à jour), cache si hors ligne.
   e.respondWith(
-    fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
+    // no-cache : on revalide toujours auprès de GitHub (sinon son cache de 10 min retarde les mises à jour)
+    fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' }).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('./index.html')))
   );
 });

@@ -200,3 +200,7 @@ h1,h2,h3{margin:0;line-height:1.2}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabbar) + 90px);transform:translateX(-50%);z-index:100;background:var(--text);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.3);max-width:90vw;text-align:center;animation:fade .2s}
 
 .preview-banner{background:#f2a33a;color:#2a1a00;font-size:.82rem;font-weight:600;padding:8px 14px;text-align:center}
+.update-banner{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));z-index:120;display:flex;align-items:center;gap:12px;background:var(--accent);color:var(--accent-text);border-radius:16px;padding:12px 12px 12px 16px;box-shadow:0 8px 24px rgba(0,0,0,.3);font-weight:650;animation:fade .25s}
+.update-banner span{flex:1}
+.update-banner small{opacity:.8;font-weight:500}
+.update-banner button{border:0;border-radius:12px;padding:10px 14px;font-weight:800;background:var(--accent-text);color:var(--accent)}

@@ -39,9 +39,11 @@
         {
           "name": "files",
           "accept": [
-            "image/*",
+            "text/plain",
+            ".txt",
             "application/json",
-            ".json"
+            ".json",
+            "image/*"
           ]
         }
       ]

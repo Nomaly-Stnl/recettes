@@ -4,6 +4,7 @@
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
+const APP_VERSION = '0.8';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },
@@ -383,6 +384,71 @@ async function incomingBottle(p, photo) {
   await save(item); toast(same ? 'Avis ajouté' : 'Bouteille ajoutée'); render(); openBottle(item.id);
 }
 
+/* ---------- Import de plusieurs cartes d'un coup (galerie, ou plusieurs fichiers partagés) ---------- */
+function analyzeCard(raw) {
+  const p = sanitizePayload(raw); if (!p) return null;
+  if (p.k === 'r') { const d = cleanRecipe(p.d); return { p, kind: 'r', title: d.title, same: byId(p.id) || (p.src && recipes().find(r => r.sourceUrl === p.src)) || null }; }
+  const d = cleanBottle({ ...p.d }); return { p, kind: 'b', title: d.name, same: byId(p.id) || bottles().find(b => norm(b.base.name) === norm(d.name) && norm(b.base.brand) === norm(d.brand)) || null };
+}
+function addAvis(item, p) {
+  if (!p.av) return;
+  item.others = (item.others || []).filter(o => o.author !== p.by);
+  item.others.push({ author: p.by, rating: p.av.r, comment: p.av.c, at: today() });
+}
+async function applyCard(a, photo) {
+  const p = a.p; photo = safeImg(photo);
+  let item;
+  if (a.kind === 'r') {
+    const d = cleanRecipe(p.d);
+    if (a.same) { item = { ...a.same, base: d, current: null, origin: { author: p.by, fromId: p.id, title: d.title } }; if (photo) item.photo = photo; }
+    else item = { id: byId(p.id) ? uid() : p.id, kind: 'recipe', createdAt: Date.now(), base: d, current: null, photo: photo || null, sourceUrl: p.src || '', favorite: false,
+      origin: { author: p.by, fromId: p.id, title: d.title }, mine: { rating: null, comment: '', tastedAt: '' }, others: [] };
+  } else {
+    const d = cleanBottle({ ...p.d }); d.price = num(p.d.price, 0, 1e6);
+    item = a.same || { id: byId(p.id) ? uid() : p.id, kind: 'bottle', createdAt: Date.now(), base: d, photo: null, mine: { rating: null, comment: '', tastedAt: '' }, others: [], origin: { author: p.by } };
+    if (photo && !item.photo) item.photo = photo;
+  }
+  addAvis(item, p);
+  await save(item); return item;
+}
+async function readAnyCard(b) {
+  if ((b.type || '').startsWith('image/')) return readCardImage(b);
+  const data = parseTitiText(await b.text());
+  if (data.app !== APP_ID || data.type !== 'carte') return null;
+  return { p: data.payload, photo: data.photo };
+}
+async function receiveMany(blobs) {
+  const found = [], bad = [];
+  const ok = await withLoading(`Lecture de ${blobs.length} éléments…`, async () => {
+    for (const b of blobs) {
+      try { const r = await readAnyCard(b); const a = r && analyzeCard(r.p); if (a) found.push({ a, photo: r.photo }); else bad.push(b.name || 'élément'); }
+      catch { bad.push(b.name || 'élément'); }
+    }
+    return true;
+  });
+  if (!ok) return;
+  if (!found.length) return previewSheet({ title: 'Aucune carte reconnue', body: '<p>Ces éléments ne sont pas des cartes Titi-Sti.</p>', actions: [['ok', 'OK', 'sec']] });
+  const label = (x) => {
+    const a = x.a, by = esc(a.p.by);
+    if (!a.same) return `Nouvelle · de ${by}${a.p.av ? ` · ${fmtNote(a.p.av.r)}/10` : ''}`;
+    if (a.kind === 'b') return a.p.av ? `Déjà dans le bar · ajoute l’avis de ${by} (${fmtNote(a.p.av.r)}/10)` : 'Déjà dans le bar';
+    return 'Déjà dans vos recettes · cochez pour la remplacer';
+  };
+  const el = sheet(`<h2>${found.length} carte${found.length > 1 ? 's' : ''} reçue${found.length > 1 ? 's' : ''}</h2>
+    <div style="display:flex;flex-direction:column;gap:8px">${found.map((x, i) => `<label class="menu-item" style="margin:0;cursor:pointer">
+      <input type="checkbox" data-i="${i}" ${(!x.a.same || (x.a.kind === 'b' && x.a.p.av)) ? 'checked' : ''} style="width:24px;height:24px;accent-color:var(--accent);flex:none">
+      <span style="flex:1;min-width:0">${x.a.kind === 'r' ? '🍽️' : '🍸'} <b>${esc(x.a.title)}</b>${x.photo ? ' 📷' : ''}<small>${label(x)}</small></span></label>`).join('')}</div>
+    ${bad.length ? `<p class="warn" style="margin-top:10px">${bad.length} élément(s) ignoré(s) : pas une carte Titi-Sti.</p>` : ''}
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:14px"><button class="big-btn" data-go>Ajouter la sélection</button><button class="big-btn sec" data-no>Annuler</button></div>`);
+  el.querySelector('[data-no]').onclick = () => closeTop();
+  el.querySelector('[data-go]').onclick = async () => {
+    const picked = [...el.querySelectorAll('[data-i]')].filter(c => c.checked).map(c => found[+c.dataset.i]);
+    closeTop();
+    let n = 0; for (const x of picked) { try { await applyCard(x.a, x.photo); n++; } catch (e) { console.error(e); } }
+    render(); toast(n ? `${n} carte${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''}` : 'Rien n’a été ajouté');
+  };
+}
+
 /* =====================================================================
    Navigation : écrans empilés + bouton retour Android
    ===================================================================== */
@@ -537,7 +603,7 @@ function renderSettings() {
       <div class="field"><label>Clé API Anthropic</label><input id="p-key" type="password" value="${esc(Prefs.get('apiKey'))}" placeholder="sk-ant-…" autocomplete="off"><div class="hint">Reste uniquement dans ce téléphone. Plafond conseillé : 5 € dans la console Anthropic.</div></div>
       <div class="field"><label>Modèle</label><input id="p-model" value="${esc(Prefs.get('model'))}"><div class="hint">Par défaut : claude-haiku-5-5 (le moins cher). Si l’import par lien échoue, essayez claude-sonnet-5-5.</div></div></div>
     <div class="box"><h3>Exemples</h3><button class="big-btn danger" id="del-demo">Supprimer les cartes d’exemple</button></div>
-    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v0.6 · données 100 % locales</p></div>`;
+    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v${APP_VERSION} · données 100 % locales</p></div>`;
 }
 
 function bindMain() {
@@ -962,8 +1028,8 @@ async function scanCard() {
 function receiveMenu() {
   const el = sheet(`<h2>Ajouter une carte reçue</h2>
     <button class="menu-item" data-a="scan">${ICONS.camera}<span>Scanner un QR code<small>Affiché sur l’autre téléphone (même les grandes recettes)</small></span></button>
-    <button class="menu-item" data-a="pick">${ICONS.file}<span>Choisir l’image de la carte<small>Reçue par WhatsApp, mail… (dossier WhatsApp Images ou Téléchargements)</small></span></button>
-    <p style="color:var(--muted);font-size:.88rem;margin:6px 4px 0">Astuce : dans WhatsApp, ouvrez l’image puis Partager → Titi-Sti.</p>`);
+    <button class="menu-item" data-a="pick">${ICONS.file}<span>Choisir les fichiers reçus<small>Un ou plusieurs fichiers « … - Titi-Sti.txt » (dossier Téléchargements ou WhatsApp Documents)</small></span></button>
+    <p style="color:var(--muted);font-size:.88rem;margin:6px 4px 0">Plus rapide : dans WhatsApp, appui long sur le fichier → Partager → Titi-Sti.</p>`);
   el.querySelector('[data-a=scan]').onclick = () => { closeTop(); scanCard(); };
   el.querySelector('[data-a=pick]').onclick = () => { closeTop(); importFile(); };
 }
@@ -994,27 +1060,23 @@ async function shareCard(item) {
       else { qr = qrcode(0, 'L'); qr.addData('TS1:' + b45enc(await deflateObj(cardPayload(item, withAv))), 'Alphanumeric'); qr.make(); msg = 'Grande recette : à scanner <b>dans Titi-Sti</b> (+ → Scanner une carte). Sans photo.'; }
       z.innerHTML = `<div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true })}</div><div class="card-meta" style="justify-content:center;text-align:center">${msg}</div>`;
     } catch { z.innerHTML = '<b>Trop long pour un QR code</b><div class="card-meta" style="justify-content:center">Utilisez « Partager ».</div>'; }
-    // 2) Carte-image avec photo (ou fichier si la recette est trop longue)
-    const slug = norm(f.title).replace(/ /g, '-').slice(0, 40) || 'carte';
-    let blob = null; try { blob = await cardImage(item, withAv); } catch (e) { console.error(e); }
-    if (blob) { file = new File([blob], `titi-sti-${slug}.jpg`, { type: 'image/jpeg' }); isImage = true; note.textContent = 'Envoie une image de la carte, photo comprise. Le destinataire la partage vers Titi-Sti pour l’ajouter.'; }
-    else {
-      const data = { app: APP_ID, type: 'carte', payload: cardPayload(item, withAv), photo: item.photo || null };
-      file = new File([JSON.stringify(data)], `${slug}.carte.json`, { type: 'application/json' }); isImage = false;
-      note.textContent = 'Recette très longue : envoyée en fichier (photo comprise).';
-    }
+    // 2) Fichier de carte (données complètes + photo en pleine qualité)
+    const data = { app: APP_ID, type: 'carte', payload: cardPayload(item, withAv), photo: item.photo || null };
+    const header = `Carte Titi-Sti : ${f.title}\nEnvoyée par ${Prefs.get('name') || 'quelqu’un'}.\n\nPour l’ajouter : appui long sur ce fichier → Partager → Titi-Sti.\nOu dans Titi-Sti : + → Carte reçue → Choisir le fichier.`;
+    file = titiFile(`${fileName(f.title)} - Titi-Sti.txt`, header, data); isImage = false;
+    note.textContent = 'Envoie un fichier « Titi-Sti » avec toute la carte, photo comprise.';
     btn.disabled = false; btn.style.opacity = 1;
   };
   await build();
   const av = el.querySelector('#withav'); if (av) av.onchange = build;
   btn.onclick = async () => {
     if (!file) return;
-    const text = isImage ? `${f.title} — carte Titi-Sti de ${Prefs.get('name') || 'moi'}. Pour l’ajouter : ouvre l’image → Partager → Titi-Sti.` : '';
+    const text = `${f.title} — carte Titi-Sti. Pour l’ajouter : appui long sur le fichier → Partager → Titi-Sti.`;
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: f.title, text }); return; }
     } catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
     const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Carte enregistrée dans Téléchargements');
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Partage indisponible : fichier enregistré dans Téléchargements');
   };
 }
 async function shareOrDownload(file, title) {
@@ -1028,9 +1090,20 @@ async function shareOrDownload(file, title) {
    ===================================================================== */
 async function exportAll() {
   const data = { app: APP_ID, type: 'sauvegarde', v: 1, exportedAt: new Date().toISOString(), by: Prefs.get('name'), items: S.items };
-  const ok = await shareOrDownload(new File([JSON.stringify(data)], `sauvegarde-titi-sti-${today()}.json`, { type: 'application/json' }), 'Sauvegarde Titi-Sti');
+  const ok = await shareOrDownload(titiFile(`sauvegarde-titi-sti-${today()}.txt`, `Sauvegarde Titi-Sti du ${today()} (${S.items.length} cartes).\nPour restaurer : Titi-Sti → Réglages → Importer une sauvegarde.`, data), 'Sauvegarde Titi-Sti');
   if (ok) { Prefs.set('lastBackup', Date.now()); render(); }
 }
+// Fichier Titi-Sti = texte lisible + données JSON après un marqueur.
+// (Chrome Android refuse de partager les .json : on utilise .txt, accepté par WhatsApp, mail, Quick Share…)
+const MARK = '-----TITI-STI-----';
+function titiFile(name, header, data) {
+  return new File([header + '\n\n' + MARK + '\n' + JSON.stringify(data)], name, { type: 'text/plain' });
+}
+function parseTitiText(txt) {
+  const i = txt.indexOf(MARK);
+  return JSON.parse(i >= 0 ? txt.slice(i + MARK.length) : txt);
+}
+const fileName = (t) => (String(t).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50) || 'carte');
 // Reçoit une image ou un fichier (sélectionné, ou partagé vers Titi-Sti depuis WhatsApp…)
 async function receiveBlob(blob) {
   const type = blob.type || '', name = blob.name || '';
@@ -1046,15 +1119,15 @@ async function receiveBlob(blob) {
     if (a === 'b') { const j = await withLoading('Lecture de l’étiquette…', () => askBottle([dataUrl])); if (j) editBottle({ base: cleanBottle(j), photo: dataUrl }, '✨ Brouillon rempli par Claude : vérifiez avant d’enregistrer.'); }
     return;
   }
-  if (type.includes('json') || name.endsWith('.json') || !type) {
-    let data; try { data = JSON.parse(await blob.text()); } catch { return toast('Fichier illisible'); }
+  if (type.includes('json') || type.startsWith('text/') || /\.(json|txt)$/i.test(name) || !type) {
+    let data; try { data = parseTitiText(await blob.text()); } catch { return toast('Ce fichier n’est pas une carte Titi-Sti'); }
     return receiveData(data);
   }
   toast('Type de fichier non reconnu');
 }
 function importFile() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*,.json,application/json';
-  inp.onchange = async () => { const f = inp.files[0]; if (f) await receiveBlob(f); };
+  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = '.txt,text/plain,.json,application/json,image/*';
+  inp.onchange = async () => { const fs = [...inp.files]; if (fs.length === 1) await receiveBlob(fs[0]); else if (fs.length > 1) await receiveMany(fs); };
   inp.click();
 }
 async function receiveData(data) {
@@ -1088,7 +1161,7 @@ function addMenu() {
     const el = sheet(`<h2>Ajouter une bouteille</h2>
       <button class="menu-item" data-a="label">${ICONS.camera}<span>Photos de l’étiquette<small>Avant (+ arrière) : Claude remplit la fiche</small></span></button>
       <button class="menu-item" data-a="manual">${ICONS.pen}<span>Saisie manuelle</span></button>
-      <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou l’image reçue par WhatsApp</small></span></button>`);
+      <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou le fichier reçu par WhatsApp / mail</small></span></button>`);
     el.querySelector('[data-a=label]').onclick = async () => {
       closeTop(); const shots = await scanLabels(); if (!shots) return;
       const j = await withLoading('Lecture de l’étiquette…', () => askBottle(shots));
@@ -1103,7 +1176,7 @@ function addMenu() {
     <button class="menu-item" data-a="text">${ICONS.text}<span>Coller un texte<small>Message, note, page copiée</small></span></button>
     <button class="menu-item" data-a="photo">${ICONS.camera}<span>Photos / captures d’écran<small>Fiche manuscrite, livre, site qui bloque l’import</small></span></button>
     <button class="menu-item" data-a="manual">${ICONS.pen}<span>Saisie manuelle</span></button>
-    <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou l’image reçue par WhatsApp</small></span></button>`);
+    <button class="menu-item" data-a="file">${ICONS.file}<span>Carte reçue<small>Scanner un QR code, ou le fichier reçu par WhatsApp / mail</small></span></button>`);
   el.querySelector('[data-a=url]').onclick = () => { closeTop(); importUrl(); };
   el.querySelector('[data-a=text]').onclick = () => { closeTop(); importText(); };
   el.querySelector('[data-a=photo]').onclick = () => { closeTop(); importRecipePhotos(); };
@@ -1198,10 +1271,11 @@ async function checkIncoming() {
     try {
       const c = await caches.open('titi-inbox');
       const mr = await c.match('inbox-meta'); const meta = mr ? await mr.json() : {};
-      const fr = meta.hasFile ? await c.match('inbox-file') : null;
-      const blob = fr ? new File([await fr.blob()], meta.name || 'partage', { type: meta.type || '' }) : null;
-      await c.delete('inbox-meta'); await c.delete('inbox-file');
-      if (blob) return receiveBlob(blob);
+      const files = [];
+      for (const [i, f] of (meta.files || []).entries()) { const r = await c.match('inbox-file-' + i); if (r) files.push(new File([await r.blob()], f.name || 'partage', { type: f.type || '' })); await c.delete('inbox-file-' + i); }
+      await c.delete('inbox-meta');
+      if (files.length === 1) return receiveBlob(files[0]);
+      if (files.length > 1) return receiveMany(files);
       const txt = ((meta.url || '') + ' ' + (meta.text || '')).trim();
       const m = txt.match(/https?:\/\/\S+/);
       if (m) { S.tab = 'recipes'; render(); return importUrl(m[0]); }
@@ -1217,6 +1291,29 @@ async function checkIncoming() {
     if (m) { S.tab = 'recipes'; render(); importUrl(m[0]); }
     else if (blob.trim()) { S.tab = 'recipes'; render(); importText(blob.trim()); }
   }
+}
+// Bandeau « Nouvelle mise à jour dispo » : compare la version installée à version.json en ligne
+let updateShown = false;
+async function checkUpdate() {
+  if (updateShown || !navigator.onLine) return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const { version } = await r.json();
+    if (version && version !== APP_VERSION) showUpdateBanner(version);
+  } catch { }
+}
+function showUpdateBanner(v) {
+  updateShown = true;
+  const b = document.createElement('div'); b.className = 'update-banner';
+  b.innerHTML = `<span>✨ Nouvelle mise à jour dispo ! <small>(v${esc(v)})</small></span><button>Actualiser</button>`;
+  b.querySelector('button').onclick = async () => {
+    b.querySelector('button').textContent = '…';
+    try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { }
+    try { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('titi-sti-')).map(k => caches.delete(k))); } catch { }
+    location.reload();
+  };
+  document.body.appendChild(b);
 }
 function askName() {
   const el = sheet(`<h2>Bienvenue dans Titi-Sti 👋</h2><p style="margin-top:0">Votre prénom apparaîtra sur les cartes que vous partagez.</p>
@@ -1238,6 +1335,9 @@ async function start() {
   if (!Prefs.get('name') && !location.hash.startsWith('#c=')) askName();
   await checkIncoming();
   window.addEventListener('hashchange', checkIncoming);
+  checkUpdate();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+  setInterval(checkUpdate, 30 * 60 * 1000);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) { try { navigator.serviceWorker.register('sw.js').catch(() => { }); } catch { } }
 }
 start();

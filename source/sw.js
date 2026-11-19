@@ -1,5 +1,5 @@
 // Service worker : met l'appli en cache (hors connexion) et reçoit les partages Android vers Titi-Sti.
-const CACHE = 'titi-sti-v6';
+const CACHE = 'titi-sti-v8';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -15,12 +15,12 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const fd = await e.request.formData();
       const c = await caches.open('titi-inbox');
-      const f = fd.getAll('files').find(x => x && typeof x === 'object' && x.size);
+      const files = fd.getAll('files').filter(x => x && typeof x === 'object' && x.size).slice(0, 50);
+      for (const [i, f] of files.entries()) await c.put('inbox-file-' + i, new Response(f));
       await c.put('inbox-meta', new Response(JSON.stringify({
         title: fd.get('title') || '', text: fd.get('text') || '', url: fd.get('url') || '',
-        hasFile: !!f, type: f ? f.type : '', name: f ? f.name : '',
+        files: files.map(f => ({ type: f.type, name: f.name })),
       })));
-      if (f) await c.put('inbox-file', new Response(f));
       return Response.redirect(new URL('./?inbox=1', self.registration.scope).href, 303);
     })());
     return;

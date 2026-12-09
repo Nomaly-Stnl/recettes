@@ -276,6 +276,47 @@ h1,h2,h3{margin:0;line-height:1.2}
 .c-old{display:flex;align-items:center;gap:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:14px;padding:10px 12px;margin:6px 0 2px;font-weight:600}
 .c-old span{flex:1}
 @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+/* ---------- podium compact ---------- */
+.podium{padding:10px 16px 0;gap:8px}
+.pod{max-width:104px;gap:4px}
+.pod-img{width:46px;height:46px;border-width:3px;font-size:1.05rem}
+.pod-name{font-size:.74rem}
+.pod-step{font-size:1.05rem;padding-top:3px;border-radius:8px 8px 0 0}
+.pod.p1 .pod-step{height:46px}.pod.p2 .pod-step{height:34px}.pod.p3 .pod-step{height:26px}
+.podium + .section-label{padding-top:10px}
+/* ---------- sélecteur de liste ---------- */
+.list-pick{margin-top:10px;width:100%;display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:11px 14px;font-size:1rem;text-align:left;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.list-pick b{flex:1;font-weight:700}
+.list-pick small{color:var(--muted);font-size:.8rem}
+.lp-arrow{color:var(--muted)}
+.list-pick:active{transform:scale(.98)}
+/* ---------- tiroir Mes listes ---------- */
+.drawer-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.cal{background:var(--surface);border-radius:16px;padding:10px 10px 12px}
+.cal-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.cal-h .icon-btn{width:38px;height:38px;box-shadow:none;background:var(--surface2);font-size:1.2rem}
+.cal-h .icon-btn:disabled{opacity:.3}
+.cal-g{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal-w{font-size:.72rem;font-weight:700;color:var(--muted);padding:2px 0}
+.cal-d{position:relative;aspect-ratio:1;border:0;background:none;border-radius:50%;font-size:.92rem;color:var(--muted);display:flex;align-items:center;justify-content:center}
+.cal-d.today{font-weight:800;color:var(--text);box-shadow:inset 0 0 0 1.5px var(--line)}
+.cal-d.has{color:var(--text);font-weight:700;background:color-mix(in srgb,#f2a33a 16%,transparent)}
+.cal-d.has i{position:absolute;bottom:3px;left:50%;transform:translateX(-50%);min-width:7px;height:7px;border-radius:9px;background:#f2a33a;font-style:normal;font-size:.55rem;line-height:7px;color:#fff;padding:0 1px}
+.cal-d.cur{background:#f2a33a;color:#fff}
+.cal-d.cur i{background:#fff}
+.cal-d.sel{box-shadow:0 0 0 2px #f2a33a}
+.ld-list{margin-top:4px}
+.ld-row{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;border:0;background:var(--surface);border-radius:14px;padding:12px 14px;margin-top:8px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.ld-row small{color:var(--muted);font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ld-row.cur{box-shadow:inset 0 0 0 2px #f2a33a}
+.ld-row:active{transform:scale(.98)}
+/* ---------- éditeur de rayons ---------- */
+.ae-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ae-row:last-of-type{border-bottom:0}
+.ae-n{width:22px;color:var(--muted);font-weight:700;font-size:.85rem;text-align:center}
+.ae-b{width:40px;height:40px;box-shadow:none;background:var(--surface2)}
+.ae-b:disabled{opacity:.25}
+.ae-row.flash{animation:flash .9s ease-out}
 
 </style>
 </head>
@@ -2595,7 +2636,7 @@ var qrcode = function() {
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
-const APP_VERSION = '0.10';
+const APP_VERSION = '0.11';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },
@@ -2704,7 +2745,7 @@ const Store = {
   },
 };
 const Prefs = {
-  defaults: { name: '', apiKey: '', model: 'claude-haiku-5-5', fs: 'n', theme: 'auto', lastBackup: 0, seeded: false, aisleMap: {}, aisleOrder: [] },
+  defaults: { name: '', apiKey: '', model: 'claude-haiku-5-5', fs: 'n', theme: 'auto', lastBackup: 0, seeded: false, aisleMap: {}, aisleOrder: [], aisleOrders: {}, store: 'migros' },
   data: null,
   load() { try { this.data = { ...this.defaults, ...JSON.parse(localStorage.getItem(APP_ID + '-prefs') || '{}') }; } catch { this.data = { ...this.defaults }; } },
   get(k) { return this.data[k]; },
@@ -3153,7 +3194,7 @@ function recipeResults() {
     return norm(d.title + ' ' + d.ingredients.map(i => i.name).join(' ') + ' ' + (d.tags || []).join(' ')).includes(q);
   }).sort((a, b) => (b.mine?.rating ?? -1) - (a.mine?.rating ?? -1) || (b.favorite - a.favorite) || eff(a).title.localeCompare(eff(b).title, 'fr'));
   const top = q ? [] : list.filter(r => r.mine?.rating != null).slice(0, 3);
-  return `${top.length ? `<div class="section-label">Podium ${S.rcat === 'all' ? '' : '· ' + RECIPE_CATS[S.rcat].label}</div><div class="podium">${podium(top, 'r')}</div>` : ''}
+  return `${top.length ? `<div class="podium">${podium(top, 'r')}</div>` : ''}
     ${list.length ? `<div class="section-label">${list.length} recette${list.length > 1 ? 's' : ''}</div>` : ''}${list.length ? `<div class="grid">${list.map((r, i) => recipeCard(r, i)).join('')}</div>` :
       `<div class="empty"><b>${recipes().length ? 'Aucun résultat' : 'Aucune recette pour l’instant'}</b>${recipes().length ? 'Essayez un autre mot.' : 'Touchez + pour importer votre première recette.'}</div>`}`;
 }
@@ -3180,7 +3221,7 @@ function barResults() {
   const list = inCat.filter(b => !q || norm(b.base.name + ' ' + b.base.brand + ' ' + b.base.country + ' ' + Object.values(b.base.extra || {}).join(' ')).includes(q))
     .sort((a, b) => (b.mine?.rating ?? -1) - (a.mine?.rating ?? -1) || a.base.name.localeCompare(b.base.name, 'fr'));
   const top = inCat.filter(b => b.mine?.rating != null).sort((a, b) => b.mine.rating - a.mine.rating).slice(0, 3);
-  return `${top.length && !q ? `<div class="section-label">Podium ${S.bcat === 'all' ? '' : '· ' + BAR_CATS[S.bcat].label}</div><div class="podium">${podium(top, 'b')}</div>` : ''}
+  return `${top.length && !q ? `<div class="podium">${podium(top, 'b')}</div>` : ''}
     ${list.length ? `<div class="section-label">${list.length} bouteille${list.length > 1 ? 's' : ''}</div><div class="grid">${list.map((b, i) => bottleCard(b, i)).join('')}</div>` :
       `<div class="empty"><b>${bottles().length ? 'Aucun résultat' : 'Votre bar est vide'}</b>${bottles().length ? '' : 'Touchez + pour ajouter une bouteille.'}</div>`}`;
 }
@@ -3209,7 +3250,10 @@ function renderSettings() {
     <div class="box"><h3>Import intelligent (Claude)</h3>
       <div class="field"><label>Clé API Anthropic</label><input id="p-key" type="password" value="${esc(Prefs.get('apiKey'))}" placeholder="sk-ant-…" autocomplete="off"><div class="hint">Reste uniquement dans ce téléphone. Plafond conseillé : 5 € dans la console Anthropic.</div></div>
       <div class="field"><label>Modèle</label><input id="p-model" value="${esc(Prefs.get('model'))}"><div class="hint">Par défaut : claude-haiku-5-5 (le moins cher). Si l’import par lien échoue, essayez claude-sonnet-5-5.</div></div></div>
-    <div class="box"><h3>Courses : ordre des rayons</h3><div class="hint" style="color:var(--muted);font-size:.85rem">Dans l’ordre de votre parcours en magasin.</div><div id="aisle-order"></div></div>
+    <div class="box"><h3>Courses</h3>
+      <div class="field"><label>Mon magasin</label><select id="p-store">${Object.entries(STORES).map(([k, v]) => `<option value="${k}" ${curStore() === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+        <div class="hint">Range la liste dans l’ordre des rayons de ce magasin.</div></div>
+      <button class="big-btn sec" id="edit-aisles">Ajuster l’ordre des rayons ›</button></div>
     <div class="box"><h3>Exemples</h3><button class="big-btn danger" id="del-demo">Supprimer les cartes d’exemple</button></div>
     <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v${APP_VERSION} · données 100 % locales</p></div>`;
 }
@@ -3241,7 +3285,8 @@ function bindSettings(el) {
   el.querySelectorAll('[data-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => { Prefs.set(seg.dataset.seg, b.dataset.v); applyLook(); render(); openSettings(true); }));
   q('#export').onclick = exportAll;
   q('#import-file').onclick = importFile;
-  aisleOrderEditor(q('#aisle-order'));
+  q('#p-store').onchange = e => { Prefs.set('store', e.target.value); render(); toast('Magasin : ' + STORES[e.target.value].label); };
+  q('#edit-aisles').onclick = () => openAisleEditor();
   q('#del-demo').onclick = async () => {
     const demo = S.items.filter(i => i.demo); if (!demo.length) return toast('Aucun exemple restant');
     if (!await confirmSheet(`Supprimer ${demo.length} carte(s) d’exemple ?`, 'Supprimer')) return;
@@ -3908,10 +3953,23 @@ function guessAisle(name) {
   for (const [re, a] of AISLE_RULES) if (re.test(n)) return a;
   return 'autre';
 }
-function aisleOrder() {
-  const o = (Prefs.get('aisleOrder') || []).filter(k => AISLE[k]);
+// Magasins : ordre de départ des rayons (approximatif, ajustable par magasin dans les Réglages)
+const STORES = {
+  migros: { label: 'Migros', order: ['fruits', 'pain', 'viande', 'frais', 'fromage', 'traiteur', 'epicerie', 'petitdej', 'sucre', 'boissons', 'maison', 'monde', 'surgeles', 'autre'] },
+  coop: { label: 'Coop', order: ['fruits', 'pain', 'frais', 'fromage', 'traiteur', 'viande', 'epicerie', 'monde', 'petitdej', 'sucre', 'boissons', 'maison', 'surgeles', 'autre'] },
+  denner: { label: 'Denner', order: ['fruits', 'pain', 'epicerie', 'monde', 'petitdej', 'sucre', 'frais', 'fromage', 'traiteur', 'viande', 'surgeles', 'boissons', 'maison', 'autre'] },
+  lidl: { label: 'Lidl', order: ['fruits', 'pain', 'epicerie', 'monde', 'petitdej', 'sucre', 'boissons', 'maison', 'viande', 'frais', 'fromage', 'traiteur', 'surgeles', 'autre'] },
+  aldi: { label: 'Aldi', order: ['fruits', 'pain', 'frais', 'fromage', 'traiteur', 'viande', 'epicerie', 'monde', 'petitdej', 'sucre', 'boissons', 'maison', 'surgeles', 'autre'] },
+};
+const curStore = () => STORES[Prefs.get('store')] ? Prefs.get('store') : 'migros';
+function aisleOrder(store = curStore()) {
+  const custom = (Prefs.get('aisleOrders') || {})[store];
+  // Compatibilité : ancien ordre personnalisé (v0.9-0.10) = ordre Migros
+  const legacy = store === 'migros' && (Prefs.get('aisleOrder') || []).length ? Prefs.get('aisleOrder') : null;
+  const o = (custom || legacy || STORES[store].order).filter(k => AISLE[k]);
   return [...o, ...AISLES.map(a => a[0]).filter(k => !o.includes(k))];
 }
+function setAisleOrder(store, order) { const m = { ...(Prefs.get('aisleOrders') || {}) }; if (order) m[store] = order; else delete m[store]; Prefs.set('aisleOrders', m); if (store === 'migros') Prefs.set('aisleOrder', []); }
 /* ---------- Plusieurs listes : une par semaine (ou plus), avec historique ---------- */
 const DAY = 864e5;
 function weekStartOf(ts) {
@@ -3921,13 +3979,20 @@ function weekStartOf(ts) {
 }
 const fmtDay = (ts) => new Date(ts).toLocaleDateString('fr-CH', { day: 'numeric', month: 'short' }).replace('.', '');
 const allLists = () => S.items.filter(i => i.kind === 'list').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-function listLabel(l, short) {
+function listLabel(l) {
   if (l.name) return l.name;
-  const ws = l.week || weekStartOf(l.createdAt || Date.now());
-  const same = allLists().filter(x => !x.name && (x.week || weekStartOf(x.createdAt)) === ws).sort((a, b) => a.createdAt - b.createdAt);
-  const n = same.length > 1 ? ` (${same.indexOf(l) + 1})` : '';
-  if (ws === weekStartOf(Date.now())) return (short ? 'Cette semaine' : 'Semaine en cours') + n;
-  return (short ? '' : 'Semaine du ') + fmtDay(ws) + n;
+  const t = new Date(l.createdAt || Date.now()).toLocaleDateString('fr-CH', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+// Appui long (Android : menu contextuel) → fn ; un toucher simple reste un clic normal
+function onLongPress(el, fn) {
+  let t = null, fired = false, x0 = 0, y0 = 0;
+  const cancel = () => { clearTimeout(t); t = null; };
+  el.addEventListener('pointerdown', e => { fired = false; x0 = e.clientX; y0 = e.clientY; cancel(); t = setTimeout(() => { fired = true; try { navigator.vibrate?.(25); } catch { } fn(); }, 480); });
+  el.addEventListener('pointermove', e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, cancel));
+  el.addEventListener('contextmenu', e => { e.preventDefault(); if (!fired) { cancel(); fired = true; fn(); } });
+  el.addEventListener('click', e => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
 }
 function newList(extra = {}) {
   const now = Date.now();
@@ -3973,9 +4038,9 @@ function renderCourses() {
   const isCurrent = lists[0] && lists[0].id === l.id;
   return `<header class="topbar"><div class="tb-row"><h1>Courses</h1>
       <button class="icon-btn" data-c="share" aria-label="Partager">${ICONS.share}</button><button class="icon-btn" data-settings aria-label="Réglages">${ICONS.gear}</button></div>
-    <div class="chips"><button class="chip chip-new" data-c="new">+ Nouvelle</button>${lists.map(x => `<button class="chip ${x.id === l.id ? 'on' : ''}" data-list="${x.id}">${esc(listLabel(x, true))}</button>`).join('')}</div></header>
+    <button class="list-pick" data-c="lists"><span>📅</span><b>${esc(listLabel(l))}</b>${lists.length > 1 ? `<small>${lists.length} listes</small>` : ''}<span class="lp-arrow">▾</span></button></header>
     <div class="courses">
-      ${!isCurrent ? `<div class="c-old"><span>📅 ${esc(listLabel(l))}</span><button class="chip" data-c="reuse">Réutiliser</button></div>` : ''}
+      ${!isCurrent ? `<div class="c-old"><span>Ancienne liste</span><button class="chip" data-c="reuse">Réutiliser</button><button class="chip" data-c="latest">Liste en cours ›</button></div>` : ''}
       <section class="box c-plan"><h3>🍽️ Au menu</h3>
         ${l.plan.length ? l.plan.map(p => `<div class="c-dish ${p.done ? 'done' : ''}"><button class="c-check small" data-pd="${p.id}">${p.done ? '✓' : ''}</button>
           <button class="c-text" data-po="${p.id}">${esc(p.title)}${p.recipeId && byId(p.recipeId) ? ' <small>recette ›</small>' : ''}</button><button class="c-x" data-px="${p.id}" aria-label="Retirer">✕</button></div>`).join('') : '<div class="c-empty">Aucun plat prévu pour l’instant.</div>'}
@@ -3983,7 +4048,7 @@ function renderCourses() {
         <datalist id="c-recipes">${recipes().map(r => `<option value="${esc(eff(r).title)}">`).join('')}</datalist>
       </section>
       <section class="box c-list"><div class="c-head"><h3>🛒 À acheter ${todo.length ? `<span class="c-count">${todo.length}</span>` : ''}</h3>
-          <button class="chip ${wakeLockCourses ? 'on' : ''}" data-c="shop">En magasin</button><button class="chip c-more" data-c="more" aria-label="Plus d’options">⋯</button></div>
+          <button class="chip ${wakeLockCourses ? 'on' : ''}" data-c="shop">🛒 En magasin</button></div>
         <form class="c-add" data-form="item"><input id="c-item" placeholder="Ajouter un article (ex. 6 œufs)" autocomplete="off" enterkeyhint="done"><button aria-label="Ajouter">+</button></form>
         ${groups.length ? groups.map(([k, its]) => `<div class="c-aisle">${AISLE[k].emoji} ${esc(AISLE[k].label)}</div>${its.map(row).join('')}`).join('') : (done.length ? '<div class="c-empty c-party">Tout est dans le panier 🎉</div>' : '<div class="c-empty">La liste est vide. Ajoutez des articles ci-dessus, ou depuis une recette (bouton 🛒).</div>')}
         ${done.length ? `<div class="c-aisle">✓ Dans le panier</div>${done.map(row).join('')}` : ''}
@@ -4006,7 +4071,7 @@ function bindCourses() {
     if (!r) { if (warn) toast(warn); return; }
     if (await confirmSheet(`${warn ? warn + '. ' : ''}Ajouter aussi les ingrédients de « ${eff(r).title} » à la liste ?`, 'Choisir les ingrédients', false)) return addIngredientsSheet(r);
   };
-  document.querySelectorAll('[data-list]').forEach(b => b.onclick = () => { S.listId = b.dataset.list; render(); });
+  const lp = document.querySelector('.list-pick'); if (lp) onLongPress(lp, () => listMenu(l));
   document.querySelectorAll('[data-ck]').forEach(b => b.onclick = async () => {
     const it = l.items.find(x => x.id === b.dataset.ck); it.checked = !it.checked;
     if (it.checked) {
@@ -4023,15 +4088,65 @@ function bindCourses() {
   document.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => {
     const a = b.dataset.c;
     if (a === 'share') return shareList();
-    if (a === 'new') return newListSheet();
+    if (a === 'lists') return openListsDrawer();
     if (a === 'reuse') return reuseList(l);
-    if (a === 'more') return listMenu(l);
+    if (a === 'latest') { S.listId = allLists()[0].id; return render(); }
     if (a === 'shop') {
       if (wakeLockCourses) { try { wakeLockCourses.release(); } catch { } wakeLockCourses = null; toast('Mode magasin désactivé'); }
       else { try { wakeLockCourses = await navigator.wakeLock.request('screen'); wakeLockCourses.addEventListener?.('release', () => { wakeLockCourses = null; }); toast('🛒 Mode magasin : l’écran reste allumé'); } catch { toast('Écran toujours allumé indisponible'); } }
       return render();
     }
   });
+}
+
+// Tiroir « Mes listes » : calendrier du mois (pastille orange = liste ce jour-là) + listes du mois par semaine
+function openListsDrawer() {
+  const cur = getList();
+  let month = new Date(cur.createdAt || Date.now()); month = new Date(month.getFullYear(), month.getMonth(), 1);
+  let dayFilter = null;
+  const el = sheet(`<div class="drawer-head"><h2 style="margin:0;flex:1">Mes listes</h2><button class="big-btn" data-new style="width:auto;padding:10px 16px">+ Nouvelle</button></div><div id="ld"></div>
+    <p class="hint" style="color:var(--muted);font-size:.82rem;text-align:center;margin:12px 0 0">Appui long sur une liste : renommer, réutiliser, supprimer…</p>`);
+  el.querySelector('[data-new]').onclick = () => newListSheet();
+  const box = el.querySelector('#ld');
+  const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); };
+  const draw = () => {
+    const lists = allLists(), y = month.getFullYear(), m = month.getMonth();
+    const inMonth = lists.filter(l => { const d = new Date(l.createdAt); return d.getFullYear() === y && d.getMonth() === m; });
+    const byDay = {}; inMonth.forEach(l => (byDay[dayKey(l.createdAt)] ||= []).push(l));
+    const first = (new Date(y, m, 1).getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate(), todayK = dayKey(Date.now());
+    const cells = [];
+    for (let i = 0; i < first; i++) cells.push('<span></span>');
+    for (let d = 1; d <= days; d++) {
+      const k = y + '-' + m + '-' + d, has = byDay[k], isCur = has && has.some(l => l.id === cur.id);
+      cells.push(`<button class="cal-d ${has ? 'has' : ''} ${isCur ? 'cur' : ''} ${k === todayK ? 'today' : ''} ${dayFilter === k ? 'sel' : ''}" ${has ? `data-day="${k}"` : 'disabled'}>${d}${has ? `<i>${has.length > 1 ? has.length : ''}</i>` : ''}</button>`);
+    }
+    const shown = (dayFilter ? inMonth.filter(l => dayKey(l.createdAt) === dayFilter) : inMonth);
+    const weeks = {}; shown.forEach(l => (weeks[weekStartOf(l.createdAt)] ||= []).push(l));
+    const monthName = month.toLocaleDateString('fr-CH', { month: 'long', year: 'numeric' });
+    const older = lists.some(l => l.createdAt < month.getTime()), newer = lists.some(l => l.createdAt >= new Date(y, m + 1, 1).getTime());
+    box.innerHTML = `<div class="cal">
+        <div class="cal-h"><button class="icon-btn" data-m="-1" ${older ? '' : 'disabled'} aria-label="Mois précédent">‹</button><b>${monthName.charAt(0).toUpperCase() + monthName.slice(1)}</b><button class="icon-btn" data-m="1" ${newer ? '' : 'disabled'} aria-label="Mois suivant">›</button></div>
+        <div class="cal-g">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span class="cal-w">${x}</span>`).join('')}${cells.join('')}</div></div>
+      ${dayFilter ? `<button class="chip" data-all style="margin:10px 0 0">✕ Tout le mois</button>` : ''}
+      <div class="ld-list">${Object.keys(weeks).sort((a, b) => b - a).map(w => `<div class="c-aisle">Semaine du ${fmtDay(+w)}</div>` + weeks[w].map(l => {
+        const left = l.items.filter(i => !i.checked).length;
+        return `<button class="ld-row ${l.id === cur.id ? 'cur' : ''}" data-open="${l.id}"><b>${esc(listLabel(l))}</b>
+          <small>${l.plan.length ? '🍽️ ' + esc(l.plan.map(p => p.title).join(', ')) : 'Pas de menu'}</small>
+          <small>${l.items.length} article${l.items.length > 1 ? 's' : ''}${left && left < l.items.length ? ` · ${left} restant${left > 1 ? 's' : ''}` : ''}</small></button>`;
+      }).join('')).join('') || '<div class="c-empty">Aucune liste ce mois-ci.</div>'}</div>`;
+    box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { month = new Date(y, m + +b.dataset.m, 1); dayFilter = null; draw(); });
+    box.querySelectorAll('[data-day]').forEach(b => b.onclick = () => {
+      const ls = byDay[b.dataset.day];
+      if (ls.length === 1) { S.listId = ls[0].id; closeAll(); render(); } else { dayFilter = b.dataset.day; draw(); }
+    });
+    const all = box.querySelector('[data-all]'); if (all) all.onclick = () => { dayFilter = null; draw(); };
+    box.querySelectorAll('[data-open]').forEach(b => {
+      const l = byId(b.dataset.open);
+      b.onclick = () => { S.listId = l.id; closeAll(); render(); };
+      onLongPress(b, () => listMenu(l));
+    });
+  };
+  draw();
 }
 function newListSheet() {
   const cur = getList(), left = cur.items.filter(i => !i.checked);
@@ -4041,7 +4156,7 @@ function newListSheet() {
   const create = async (carry) => {
     const l = newList();
     if (carry) for (const i of left) l.items.push({ ...i, id: uid(), checked: false });
-    await saveList(l); S.listId = l.id; closeTop(); render(); toast('Nouvelle liste créée');
+    await saveList(l); S.listId = l.id; closeAll(); render(); toast('Nouvelle liste créée');
   };
   el.querySelector('[data-a=empty]').onclick = () => create(false);
   const c = el.querySelector('[data-a=carry]'); if (c) c.onclick = () => create(true);
@@ -4056,22 +4171,25 @@ async function reuseList(src) {
 }
 function listMenu(l) {
   const done = l.items.filter(i => i.checked).length;
+  const isLatest = allLists()[0]?.id === l.id;
   const el = sheet(`<h2>${esc(listLabel(l))}</h2>
+    ${!isLatest ? `<button class="menu-item" data-a="reuse">♻️<span>Réutiliser cette liste<small>Copie son menu et ses articles dans la liste en cours</small></span></button>` : ''}
     ${done ? `<button class="menu-item" data-a="clear">🧺<span>Vider le panier<small>Retire les ${done} article${done > 1 ? 's' : ''} coché${done > 1 ? 's' : ''}</small></span></button>` : ''}
     <button class="menu-item" data-a="rename">✏️<span>Renommer la liste</span></button>
     <button class="menu-item" data-a="wipe">🧽<span>Tout effacer<small>Vide le menu et les articles de cette liste</small></span></button>
     <button class="menu-item" data-a="del" style="color:var(--danger)">🗑️<span>Supprimer la liste</span></button>`);
-  const go = (k, f) => { const b = el.querySelector(`[data-a=${k}]`); if (b) b.onclick = async () => { closeTop(); await f(); }; };
+  const go = (k, f) => { const b = el.querySelector(`[data-a=${k}]`); if (b) b.onclick = async () => { closeAll(); await f(); }; };
+  go('reuse', () => reuseList(l));
   go('clear', async () => { l.items = l.items.filter(x => !x.checked); await saveList(l); render(); });
   go('rename', async () => {
-    const s2 = sheet(`<h2>Renommer</h2><div class="field"><input id="rn" value="${esc(l.name || listLabel(l))}" style="width:100%;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:13px;font-size:1rem"></div>
+    const s2 = sheet(`<h2>Renommer</h2><div class="field"><input id="rn" value="${esc(listLabel(l))}" style="width:100%;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:13px;font-size:1rem"></div>
       <button class="big-btn" data-ok style="margin-top:12px">Enregistrer</button>`);
-    s2.querySelector('[data-ok]').onclick = async () => { l.name = s2.querySelector('#rn').value.trim(); await saveList(l); closeTop(); render(); };
+    s2.querySelector('[data-ok]').onclick = async () => { const v = s2.querySelector('#rn').value.trim(); l.name = v === listLabel({ ...l, name: '' }) ? '' : v; await saveList(l); closeTop(); render(); };
   });
   go('wipe', async () => { if (await confirmSheet('Vider le menu et les articles de cette liste ?', 'Tout effacer')) { l.items = []; l.plan = []; await saveList(l); render(); } });
   go('del', async () => {
     if (!await confirmSheet(`Supprimer « ${listLabel(l)} » ?`, 'Supprimer')) return;
-    await remove(l.id); S.listId = null; render(); toast('Liste supprimée');
+    await remove(l.id); if (S.listId === l.id) S.listId = null; render(); toast('Liste supprimée');
   });
 }
 function editListItem(l, it) {
@@ -4172,18 +4290,22 @@ function sanitizeList(it) {
     plan: (Array.isArray(it.plan) ? it.plan : []).slice(0, 100).map(x => ({ id: safeId(x?.id), title: str(x?.title, 200), recipeId: (typeof x?.recipeId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(x.recipeId)) ? x.recipeId : null, done: !!x?.done })).filter(x => x.title),
     items: (Array.isArray(it.items) ? it.items : []).slice(0, 500).map(x => ({ id: safeId(x?.id), name: str(x?.name, 200), qty: num(x?.qty, 0, 1e6), unit: str(x?.unit, 40), aisle: AISLE[x?.aisle] ? x.aisle : 'autre', checked: !!x?.checked, from: str(x?.from, 200) })).filter(x => x.name) };
 }
-// Réglages : ordre des rayons
-function aisleOrderEditor(container) {
-  const draw = () => {
-    const o = aisleOrder();
-    container.innerHTML = o.map((k, i) => `<div class="c-item" style="padding:6px 0"><span style="flex:1">${AISLE[k].emoji} ${esc(AISLE[k].label)}</span>
-      <button class="icon-btn" style="width:40px;height:40px" data-up="${i}" ${i ? '' : 'disabled'}>↑</button><button class="icon-btn" style="width:40px;height:40px" data-dn="${i}" ${i < o.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')
-      + `<button class="big-btn sec" data-reset style="margin-top:8px">Ordre Migros par défaut</button>`;
-    container.querySelectorAll('[data-up],[data-dn]').forEach(b => b.onclick = () => {
-      const o2 = aisleOrder(), i = +(b.dataset.up ?? b.dataset.dn), j = b.dataset.up != null ? i - 1 : i + 1;
-      [o2[i], o2[j]] = [o2[j], o2[i]]; Prefs.set('aisleOrder', o2); draw();
+// Réglages : ordre des rayons du magasin choisi (écran séparé)
+function openAisleEditor() {
+  const store = curStore();
+  const el = screen('Rayons · ' + STORES[store].label, `<div class="set"><p style="color:var(--muted);margin:6px 2px 12px">Dans l’ordre de votre parcours. Touchez ↑ ↓ pour déplacer un rayon.</p><div class="box" id="ae"></div></div>`);
+  pushScreen(el);
+  const box = el.querySelector('#ae');
+  const draw = (moved) => {
+    const o = aisleOrder(store), custom = !!(Prefs.get('aisleOrders') || {})[store] || (store === 'migros' && (Prefs.get('aisleOrder') || []).length);
+    box.innerHTML = o.map((k, i) => `<div class="ae-row ${k === moved ? 'flash' : ''}"><span class="ae-n">${i + 1}</span><span style="flex:1">${AISLE[k].emoji} ${esc(AISLE[k].label)}</span>
+      <button class="icon-btn ae-b" data-up="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button class="icon-btn ae-b" data-dn="${i}" ${i < o.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button></div>`).join('')
+      + (custom ? `<button class="big-btn sec" data-reset style="margin-top:12px">Revenir à l’ordre ${esc(STORES[store].label)} par défaut</button>` : '');
+    box.querySelectorAll('[data-up],[data-dn]').forEach(b => b.onclick = () => {
+      const o2 = aisleOrder(store), i = +(b.dataset.up ?? b.dataset.dn), j = b.dataset.up != null ? i - 1 : i + 1, k = o2[i];
+      [o2[i], o2[j]] = [o2[j], o2[i]]; setAisleOrder(store, o2); draw(k); render();
     });
-    container.querySelector('[data-reset]').onclick = () => { Prefs.set('aisleOrder', []); draw(); };
+    const r = box.querySelector('[data-reset]'); if (r) r.onclick = () => { setAisleOrder(store, null); draw(); render(); };
   };
   draw();
 }

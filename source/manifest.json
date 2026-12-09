@@ -43,7 +43,9 @@
             ".txt",
             "application/json",
             ".json",
-            "image/*"
+            "image/*",
+            "application/pdf",
+            ".pdf"
           ]
         }
       ]

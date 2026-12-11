@@ -504,10 +504,13 @@ async function receiveMany(blobs) {
 const Sync = { on: false, users: [], claude: false, rev: 0, dirty: new Set(), dels: new Set(), gen: new Map(), busy: false, ok: true, timer: null, needRender: false };
 const snaps = new Map();
 const me = () => Prefs.get('user') || Prefs.get('name') || '';
+// Avis « extérieurs » (reçus par carte d'un ami) = auteurs qui ne sont pas des comptes Titi-Sti
+const isHousehold = (it, author) => Sync.users.some(u => u.toLowerCase() === String(author).toLowerCase()) || Object.keys(it.ratings || {}).some(u => u.toLowerCase() === String(author).toLowerCase());
+const extOf = (it) => (it.others || []).filter(o => !isHousehold(it, o.author));
 function snapOf(it) {
   const { mine, others, favorite, ratings, favs, ext, updatedAt, baseU, mineU, favU, gone, items, plan, ...base } = it;
   return {
-    base: JSON.stringify({ ...base, others: (others || []).filter(o => !Sync.users.includes(o.author)) }),
+    base: JSON.stringify({ ...base, others: extOf(it) }),
     mine: JSON.stringify(mine || null), fav: !!favorite,
     entries: it.kind === 'list' ? new Map([...(items || []), ...(plan || [])].map(e => { const { u, ...r } = e; return [e.id, JSON.stringify(r)]; })) : null,
   };
@@ -528,7 +531,7 @@ function toServer(it) {
   if (it.kind !== 'list') {
     o.ratings = { ...(it.ratings || {}) }; if (u) o.ratings[u] = { ...(it.mine || {}), u: it.mineU || 0 };
     o.favs = { ...(it.favs || {}) }; if (u && it.kind === 'recipe') o.favs[u] = { v: !!it.favorite, u: it.favU || 0 };
-    o.ext = (it.others || []).filter(x => !Sync.users.includes(x.author));
+    o.ext = extOf(it);
     delete o.mine; delete o.others; delete o.favorite; delete o.mineU; delete o.favU;
   }
   if (!o.baseU) o.baseU = it.updatedAt || 1;
@@ -624,13 +627,26 @@ async function initSync() {
 }
 function askUser() {
   return new Promise(res => {
-    const el = sheet(`<h2>Bienvenue dans Titi-Sti 👋</h2><p style="margin-top:0">Qui êtes-vous ? Votre prénom sert à séparer vos notes et vos favoris.</p>
-      <div style="display:flex;flex-direction:column;gap:10px">${Sync.users.map(u => `<button class="big-btn" data-u="${esc(u)}">${esc(u)}</button>`).join('')}</div>`, () => res());
-    el.querySelectorAll('[data-u]').forEach(b => b.onclick = () => {
-      Prefs.set('user', b.dataset.u); Prefs.set('name', b.dataset.u);
+    const el = sheet(`<h2>Bienvenue dans Titi-Sti 👋</h2>
+      ${Sync.users.length ? `<p style="margin-top:0">Qui êtes-vous ?</p><div style="display:flex;flex-direction:column;gap:10px">${Sync.users.map(u => `<button class="big-btn" data-u="${esc(u)}">${esc(u)}</button>`).join('')}</div>
+        <div class="section-label" style="padding:18px 0 8px">Pas dans la liste ?</div>` : `<p style="margin-top:0">Tapez votre prénom pour créer votre compte. Il sert à séparer vos notes et vos favoris.</p>`}
+      <form data-new style="display:flex;gap:8px"><input id="nu" placeholder="Votre prénom" autocomplete="given-name" maxlength="30" style="flex:1;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:13px;font-size:1.05rem">
+        <button class="big-btn" style="width:auto;padding:12px 16px">C’est parti</button></form>`, () => res());
+    const choose = (u) => {
+      Prefs.set('user', u); Prefs.set('name', u);
       for (const it of S.items) if (it.kind !== 'list') { const f = fromServer(toServerRaw(it)); Object.assign(it, f); snaps.set(it.id, snapOf(it)); }
-      closeTop(); render();
-    });
+      closeTop(); render(); toast('Bonjour ' + u + ' !');
+    };
+    el.querySelectorAll('[data-u]').forEach(b => b.onclick = () => choose(b.dataset.u));
+    el.querySelector('[data-new]').onsubmit = async (e) => {
+      e.preventDefault(); const v = el.querySelector('#nu').value.trim(); if (!v) return toast('Tapez votre prénom');
+      try {
+        const r = await fetch('api/users', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: v }) });
+        const j = await r.json(); if (!r.ok) return toast(j.error || 'Prénom refusé');
+        Sync.users = j.users; Prefs.set('server', { ...(Prefs.get('server') || {}), users: j.users });
+        choose(j.name);
+      } catch { toast('Pas de connexion au NAS'); }
+    };
   });
 }
 // Avant le choix du prénom, les données locales viennent du serveur : on les reconvertit avec le bon prénom
@@ -648,7 +664,7 @@ async function importIntoShared(items) {
       if (ex.mine?.rating == null && it.mine?.rating != null) ex.mine = it.mine;
       if (it.favorite) ex.favorite = true;
       if (!ex.photo && it.photo) ex.photo = it.photo;
-      const ext = (it.others || []).filter(o => !Sync.users.includes(o.author) && !(ex.others || []).some(x => x.author === o.author));
+      const ext = extOf(it).filter(o => !(ex.others || []).some(x => x.author === o.author));
       if (ext.length) ex.others = [...(ex.others || []), ...ext];
       await save(ex); merged++;
     } else { await save(it); added++; }
@@ -2014,7 +2030,13 @@ async function start() {
   let framed = false; try { framed = window.self !== window.top; } catch { framed = true; }
   if (framed) { const d = document.createElement('div'); d.className = 'preview-banner'; d.textContent = 'Aperçu : l’import Claude, le partage et la sauvegarde ne marchent qu’une fois l’appli installée sur le téléphone.'; document.body.prepend(d); }
   render();
-  if (Sync.on) { if (!Sync.users.includes(Prefs.get('user'))) askUser(); syncNow(); }
+  if (Sync.on) {
+    const u = Prefs.get('user');
+    if (!u) askUser();
+    else if (Sync.ok && !Sync.users.some(x => x.toLowerCase() === u.toLowerCase()))
+      fetch('api/users', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: u }) }).catch(() => { });
+    syncNow();
+  }
   else if (!Prefs.get('name') && !location.hash.startsWith('#c=')) askName();
   await checkIncoming();
   window.addEventListener('hashchange', checkIncoming);

@@ -9,7 +9,7 @@ const { DatabaseSync } = require('node:sqlite');
 const PORT = +process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PUBLIC_DIR = process.env.PUBLIC_DIR || path.join(__dirname, 'public');
-const USERS = (process.env.USERS || 'Bryan').split(',').map(s => s.trim()).filter(Boolean);
+const USERS = (process.env.USERS || '').split(',').map(s => s.trim()).filter(Boolean);
 // Clé Claude : celle saisie dans l'appli (data/claude-key.txt) prime sur reglages.txt
 const KEY_FILE = path.join(DATA_DIR, 'claude-key.txt');
 const getKey = () => { try { const k = fs.readFileSync(KEY_FILE, 'utf8').trim(); if (k) return k; } catch { } return (process.env.ANTHROPIC_API_KEY || '').trim(); };
@@ -22,7 +22,18 @@ const db = new DatabaseSync(path.join(DATA_DIR, 'titi-sti.db'));
 db.exec(`PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, data TEXT);
   CREATE INDEX IF NOT EXISTS items_rev ON items(rev);
-  CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);`);
+  CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+  CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY COLLATE NOCASE, created INTEGER);`);
+// Prénoms : ceux de reglages.txt (facultatif) + ceux créés depuis l'appli
+const addUser = db.prepare('INSERT OR IGNORE INTO users(name, created) VALUES(?, ?)');
+const findUser = db.prepare('SELECT name FROM users WHERE name = ?');
+const listUsers = () => db.prepare('SELECT name FROM users ORDER BY created, name').all().map(r => r.name);
+for (const u of USERS) addUser.run(u, 0);
+function cleanName(n) {
+  n = String(n || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!/^[\p{L}][\p{L} '\-]{0,29}$/u.test(n)) return null;
+  return n.charAt(0).toLocaleUpperCase('fr') + n.slice(1);
+}
 const getMeta = db.prepare('SELECT v FROM meta WHERE k = ?');
 const setMeta = db.prepare('INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v');
 const getItem = db.prepare('SELECT id, rev, deleted, data FROM items WHERE id = ?');
@@ -101,7 +112,16 @@ function serveStatic(req, res, pathname) {
 async function api(req, res, url) {
   const route = url.pathname.replace(/^\/api/, '');
   if (route === '/health') return send(res, 200, { ok: true, rev: curRev() });
-  if (route === '/config' && req.method === 'GET') { const k = getKey(); return send(res, 200, { users: USERS, claude: !!k, keyHint: keyHint(k), model: MODEL, rev: curRev() }); }
+  if (route === '/config' && req.method === 'GET') { const k = getKey(); return send(res, 200, { users: listUsers(), claude: !!k, keyHint: keyHint(k), model: MODEL, rev: curRev() }); }
+
+  if (route === '/users' && req.method === 'POST') {
+    let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Requête invalide' }); }
+    const n = cleanName(body.name);
+    if (!n) return send(res, 400, { error: 'Prénom invalide (lettres, espaces, tirets ; 30 caractères max).' });
+    const ex = findUser.get(n);
+    if (!ex) addUser.run(n, Date.now());
+    return send(res, 200, { name: ex ? ex.name : n, created: !ex, users: listUsers() });
+  }
 
   if (route === '/claude-key' && req.method === 'POST') {
     let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Requête invalide' }); }
@@ -176,5 +196,5 @@ const server = http.createServer(async (req, res) => {
     send(res, 405, 'méthode non autorisée');
   } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, { error: 'erreur serveur' }); }
 });
-server.listen(PORT, () => console.log(`Titi-Sti sur le port ${PORT} · utilisateurs : ${USERS.join(', ')} · Claude : ${getKey() ? 'oui' : 'non (à saisir dans ⚙ Réglages de l’appli)'}`));
+server.listen(PORT, () => console.log(`Titi-Sti sur le port ${PORT} · utilisateurs : ${listUsers().join(', ') || 'aucun pour l’instant'} · Claude : ${getKey() ? 'oui' : 'non (à saisir dans ⚙ Réglages de l’appli)'}`));
 module.exports = { mergeItem };

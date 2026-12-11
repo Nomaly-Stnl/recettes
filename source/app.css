@@ -309,3 +309,61 @@ h1,h2,h3{margin:0;line-height:1.2}
 
 /* ---------- hors connexion (mode NAS) ---------- */
 body.offline::before{content:'Hors connexion · vos modifications partiront au retour du réseau';position:fixed;left:0;right:0;top:0;z-index:150;background:#f2a33a;color:#2a1a00;font-size:.78rem;font-weight:700;text-align:center;padding:calc(4px + env(safe-area-inset-top)) 8px 4px}
+/* =====================================================================
+   Effets visuels « verre » (html.fx) — désactivables dans les Réglages
+   ===================================================================== */
+html.fx{--glass:rgba(255,255,255,.58);--glass-strong:rgba(255,255,255,.78);--glass-edge:rgba(255,255,255,.75);--glass-line:rgba(255,255,255,.45);--glass-shadow:0 10px 30px rgba(30,40,60,.14),0 2px 8px rgba(30,40,60,.08);--blur:blur(22px) saturate(170%);--tint:#2f6f5e;--tint2:#6a9f3c;--tint3:#d2557f}
+html.fx[data-theme="dark"]{--glass:rgba(30,30,36,.52);--glass-strong:rgba(30,30,36,.78);--glass-edge:rgba(255,255,255,.16);--glass-line:rgba(255,255,255,.08);--glass-shadow:0 10px 30px rgba(0,0,0,.45),0 2px 8px rgba(0,0,0,.3)}
+html.fx body[data-tab="bar"]{--tint:#c7801f;--tint2:#2f8f6b;--tint3:#7b52b8}
+html.fx body[data-tab="courses"]{--tint:#2f7fb5;--tint2:#5fbf9f;--tint3:#f2a33a}
+/* fond vivant : dégradé doux qui dérive lentement */
+html.fx body{background:var(--bg)}
+html.fx body::after{content:'';position:fixed;inset:-20%;z-index:-1;pointer-events:none;
+  background:radial-gradient(40% 35% at 15% 10%,color-mix(in srgb,var(--tint) 55%,transparent),transparent 70%),
+    radial-gradient(35% 30% at 90% 25%,color-mix(in srgb,var(--tint3) 40%,transparent),transparent 70%),
+    radial-gradient(45% 40% at 70% 95%,color-mix(in srgb,var(--tint2) 45%,transparent),transparent 70%);
+  filter:blur(10px);opacity:.55;animation:drift 38s ease-in-out infinite alternate;transition:background .8s}
+html.fx[data-theme="dark"] body::after{opacity:.45}
+@keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(4%,3%) scale(1.06)}100%{transform:translate(-3%,5%) scale(1.03)}}
+/* en-tête en verre */
+html.fx .topbar{background:transparent;transition:background .25s,box-shadow .25s}
+html.fx body.scrolled .topbar{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:0 1px 0 var(--glass-line)}
+html.fx .search,html.fx .chip:not(.on),html.fx .list-pick{background:var(--glass);border-color:var(--glass-line);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+html.fx .tb-row .icon-btn{background:var(--glass);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 var(--glass-edge)}
+/* barre d'onglets : pilule de verre flottante */
+html.fx .tabbar{left:14px;right:14px;bottom:calc(12px + env(safe-area-inset-bottom));height:var(--tabbar);padding:6px;border-radius:26px;border:0;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:var(--glass-shadow),inset 0 1px 0 var(--glass-edge),inset 0 0 0 1px var(--glass-line)}
+html.fx .tabbar button{border-radius:20px;transition:background .25s,color .25s}
+html.fx .tabbar button.on{background:color-mix(in srgb,var(--accent) 16%,var(--glass-strong));box-shadow:inset 0 1px 0 var(--glass-edge)}
+html.fx body{padding-bottom:calc(var(--tabbar) + 24px + env(safe-area-inset-bottom))}
+html.fx .fab{bottom:calc(var(--tabbar) + 26px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--accent) 82%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 8px 24px color-mix(in srgb,var(--accent) 45%,transparent),inset 0 1px 0 rgba(255,255,255,.45)}
+/* cartes : cadre lumineux, contenu opaque (lisibilité) */
+html.fx .card{box-shadow:var(--glass-shadow)}
+html.fx .card-inner{background:var(--glass-strong);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+html.fx .card-tag,html.fx .card-fav{background:rgba(0,0,0,.32);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+html.fx .card-score{background:var(--glass-strong);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);box-shadow:inset 0 1px 0 var(--glass-edge),0 2px 8px rgba(0,0,0,.15)}
+html.fx .pod-img{box-shadow:0 6px 16px rgba(0,0,0,.18)}
+/* encadrés (courses, réglages) : verre clair, texte bien lisible */
+html.fx .box{background:var(--glass-strong);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:var(--glass-shadow),inset 0 1px 0 var(--glass-edge)}
+html.fx .c-add input{background:var(--surface)}
+/* menus qui montent du bas : verre épais */
+html.fx .backdrop{background:rgba(10,15,25,.32);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+html.fx .sheet{background:var(--glass-strong);-webkit-backdrop-filter:blur(28px) saturate(180%);backdrop-filter:blur(28px) saturate(180%);box-shadow:0 -10px 40px rgba(0,0,0,.18),inset 0 1px 0 var(--glass-edge)}
+html.fx .menu-item{background:var(--glass);box-shadow:inset 0 1px 0 var(--glass-edge)}
+html.fx .toast{background:color-mix(in srgb,var(--text) 82%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* écrans : barre de verre, fiche recette sur sa photo floutée */
+html.fx .screen{background:transparent}
+html.fx .screen::before{content:'';position:fixed;inset:0;z-index:-1;background:var(--bg)}
+html.fx .screen-bar{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border-bottom:1px solid var(--glass-line)}
+html.fx .screen-bar .icon-btn{background:var(--glass-strong);box-shadow:inset 0 1px 0 var(--glass-edge),0 2px 8px rgba(0,0,0,.08)}
+html.fx .screen.has-hero::before{background:var(--hero,linear-gradient(135deg,var(--cat),#1d1d1f)) center/cover no-repeat;filter:blur(36px) saturate(150%) brightness(.9);transform:scale(1.25)}
+html.fx .screen.has-hero .hero,html.fx .screen.has-hero .hero-ph{margin:12px 12px 0;width:calc(100% - 24px);border-radius:22px;box-shadow:0 14px 34px rgba(0,0,0,.28)}
+html.fx .screen.has-hero .paper{background:transparent}
+html.fx .screen.has-hero .nb{background:var(--paper);margin:14px 10px 0;border-radius:24px;box-shadow:var(--glass-shadow)}
+html.fx .screen.has-hero .box{background:var(--glass-strong)}
+html.fx .bt .box,html.fx .bt .kv{background:var(--glass-strong);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:var(--glass-shadow)}
+/* mode cuisine : reste sobre et opaque (lisibilité) */
+html.fx .cook{background:#111}
+/* accessibilité : moins de transparence demandée → pas de verre */
+@media (prefers-reduced-transparency: reduce){html.fx .tabbar,html.fx .sheet,html.fx .box,html.fx .card-inner,html.fx .screen-bar{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--surface)}html.fx body::after{display:none}}
+html.fx .screen.has-hero .bt > h1,html.fx .screen.has-hero .bt > .sub{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.45),0 0 18px rgba(0,0,0,.25)}
+html.fx .card-inner{background:color-mix(in srgb,var(--surface) 88%,transparent)}

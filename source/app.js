@@ -4,7 +4,7 @@
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },
@@ -728,6 +728,7 @@ function toast(msg) {
    Rendu principal (onglets)
    ===================================================================== */
 function render() {
+  document.body.dataset.tab = S.tab;
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   $('#fab').classList.toggle('hidden', S.tab === 'courses');
   const main = $('#main');
@@ -818,6 +819,7 @@ function renderSettings() {
     : `<div class="box"><h3>Moi</h3>
       <div class="field"><label>Mon prénom</label><input id="p-name" value="${esc(Prefs.get('name'))}" placeholder="Affiché sur les cartes que j’envoie"></div></div>`}
     <div class="box"><h3>Affichage</h3>
+      <div class="field"><label>Effets visuels (verre, fond animé)</label>${`<div class="seg" data-fxseg><button data-v="1" class="${Prefs.get('fx') !== false ? 'on' : ''}">Activés</button><button data-v="0" class="${Prefs.get('fx') === false ? 'on' : ''}">Désactivés</button></div>`}<div class="hint">Désactivez-les si le téléphone rame.</div></div>
       <div class="field"><label>Taille du texte</label>${seg('fs', [['n', 'Normal'], ['l', 'Grand'], ['xl', 'Très grand']])}</div>
       <div class="field"><label>Thème</label>${seg('theme', [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']])}</div></div>
     <div class="box"><h3>Sauvegarde</h3>
@@ -878,6 +880,7 @@ function bindSettings(el) {
     if (r) { Sync.claude = true; Prefs.set('server', { ...(Prefs.get('server') || {}), claude: true, keyHint: r.keyHint }); toast('✅ Clé enregistrée sur le NAS'); openSettings(true); }
   });
   el.querySelectorAll('[data-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => { Prefs.set(seg.dataset.seg, b.dataset.v); applyLook(); render(); openSettings(true); }));
+  el.querySelectorAll('[data-fxseg] button').forEach(b => b.onclick = () => { Prefs.set('fx', b.dataset.v === '1'); applyLook(); openSettings(true); });
   q('#export').onclick = exportAll;
   q('#import-file').onclick = importFile;
   q('#p-store').onchange = e => { Prefs.set('store', e.target.value); render(); toast('Magasin : ' + STORES[e.target.value].label); };
@@ -892,6 +895,7 @@ function applyLook() {
   document.documentElement.dataset.fs = Prefs.get('fs');
   const t = Prefs.get('theme'), dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.classList.toggle('fx', Prefs.get('fx') !== false);
 }
 
 /* =====================================================================
@@ -902,7 +906,8 @@ function openRecipe(id, replace) {
   const d = eff(r), c = RECIPE_CATS[d.category] || RECIPE_CATS.autre;
   let servings = d.servings || null;
   const el = screen(d.title, '', `<button class="icon-btn ${r.favorite ? 'on' : ''}" data-favb aria-label="Favori">${r.favorite ? ICONS.star : ICONS.starO}</button><button class="icon-btn" data-share aria-label="Partager">${ICONS.share}</button><button class="icon-btn" data-edit aria-label="Modifier">${ICONS.edit}</button>`);
-  el.style.setProperty('--cat', c.color);
+  el.style.setProperty('--cat', c.color); el.classList.add('has-hero');
+  if (r.photo) el.style.setProperty('--hero', `url("${r.photo}")`);
   const body = document.createElement('div'); body.className = 'paper'; el.appendChild(body);
   const draw = () => {
     const k = servings && d.servings ? servings / d.servings : 1;
@@ -1055,6 +1060,8 @@ function openBottle(id, replace) {
       ${kv.length ? `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
       <button class="big-btn danger" data-del style="margin-top:10px">${ICONS.trash} Supprimer la bouteille</button></div>`,
     `<button class="icon-btn" data-share aria-label="Partager">${ICONS.share}</button><button class="icon-btn" data-edit aria-label="Modifier">${ICONS.edit}</button>`);
+  el.style.setProperty('--cat', c.color); el.classList.add('has-hero');
+  if (b.photo) el.style.setProperty('--hero', `url("${b.photo}")`);
   el.querySelector('[data-rate]').onclick = () => rateItem(b);
   el.querySelector('[data-edit]').onclick = () => editBottle(b);
   el.querySelector('[data-share]').onclick = () => shareCard(b);
@@ -2020,6 +2027,19 @@ function askName() {
     <button class="big-btn" data-ok style="margin-top:12px">C’est parti</button>`);
   el.querySelector('[data-ok]').onclick = () => { const v = el.querySelector('#nm').value.trim(); if (!v) return toast('Indiquez un prénom'); Prefs.set('name', v); closeTop(); };
 }
+addEventListener('scroll', () => document.body.classList.toggle('scrolled', scrollY > 8), { passive: true });
+// Aperçu seulement : illustrations pour les cartes d'exemple (montrer l'effet verre sur des images)
+async function demoPhotos() {
+  const its = S.items.filter(i => i.demo && !i.photo); if (!its.length) return;
+  const pal = [['#f6d365', '#fda085'], ['#84fab0', '#2f8f6b'], ['#a18cd1', '#5b3c88'], ['#fbc2eb', '#d2557f'], ['#ffd194', '#c7801f'], ['#30cfd0', '#2f7fb5']];
+  for (const [k, it] of its.entries()) {
+    const c = document.createElement('canvas'); c.width = 900; c.height = 1100; const g = c.getContext('2d'), p = pal[k % pal.length];
+    const gr = g.createLinearGradient(0, 0, 900, 1100); gr.addColorStop(0, p[0]); gr.addColorStop(1, p[1]); g.fillStyle = gr; g.fillRect(0, 0, 900, 1100);
+    if (it.kind === 'bottle') { g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(330, 150, 240, 880); g.fillStyle = 'rgba(255,255,255,.88)'; g.fillRect(350, 520, 200, 260); }
+    else { g.fillStyle = 'rgba(255,245,215,.92)'; g.beginPath(); g.arc(450, 560, 330, 0, 7); g.fill(); g.fillStyle = 'rgba(250,205,70,.95)'; g.beginPath(); g.arc(450, 560, 265, 0, 7); g.fill(); }
+    it.photo = await compressImage(c.toDataURL('image/jpeg', .85)); await save(it);
+  }
+}
 async function start() {
   Prefs.load(); applyLook();
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
@@ -2035,6 +2055,7 @@ async function start() {
   });
   $('#fab').onclick = addMenu;
   let framed = false; try { framed = window.self !== window.top; } catch { framed = true; }
+  if (framed && !Sync.on) await demoPhotos();
   if (framed) { const d = document.createElement('div'); d.className = 'preview-banner'; d.textContent = 'Aperçu : l’import Claude, le partage et la sauvegarde ne marchent qu’une fois l’appli installée sur le téléphone.'; document.body.prepend(d); }
   render();
   if (Sync.on) {

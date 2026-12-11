@@ -1,0 +1,29 @@
+# Titi-Sti sur le NAS Synology (Container Manager → Projet).
+# Dossier du projet sur le NAS : /volume1/sentinel/titi-sti
+# Même principe qu'Arsenal : image officielle (Node.js), le code est déposé par nas\deployer-nas.bat.
+# Le conteneur ne voit QUE ce dossier. Les données (base) sont dans data/, jamais écrasées par une mise à jour.
+# Réglages secrets (prénoms, clé Claude) : reglages.txt (jamais sur GitHub).
+
+services:
+  titi-sti:
+    image: node:24-alpine
+    container_name: titi-sti
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "--disable-warning=ExperimentalWarning", "server.js"]
+    # Accessible UNIQUEMENT depuis le NAS lui-même : on passe par le proxy inversé HTTPS de DSM
+    # (https://192.168.0.159:8444), avec le même certificat maison qu'Arsenal.
+    # 8091 car Arsenal utilise déjà 8090.
+    ports:
+      - "127.0.0.1:8091:8080"
+    environment:
+      TZ: Europe/Zurich
+      PORT: "8080"
+      DATA_DIR: /data
+      PUBLIC_DIR: /app/public
+    env_file:
+      - reglages.txt
+    volumes:
+      - ./server.js:/app/server.js:ro
+      - ./public:/app/public:ro
+      - ./data:/data

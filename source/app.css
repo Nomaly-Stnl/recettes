@@ -306,3 +306,6 @@ h1,h2,h3{margin:0;line-height:1.2}
 .ae-b{width:40px;height:40px;box-shadow:none;background:var(--surface2)}
 .ae-b:disabled{opacity:.25}
 .ae-row.flash{animation:flash .9s ease-out}
+
+/* ---------- hors connexion (mode NAS) ---------- */
+body.offline::before{content:'Hors connexion · vos modifications partiront au retour du réseau';position:fixed;left:0;right:0;top:0;z-index:150;background:#f2a33a;color:#2a1a00;font-size:.78rem;font-weight:700;text-align:center;padding:calc(4px + env(safe-area-inset-top)) 8px 4px}

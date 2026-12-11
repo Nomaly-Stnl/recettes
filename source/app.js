@@ -4,7 +4,7 @@
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
-const APP_VERSION = '0.11';
+const APP_VERSION = '1.0';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },
@@ -104,6 +104,13 @@ const Store = {
       t.oncomplete = () => res(); t.onerror = () => rej(t.error);
     });
   },
+  async raw(item) {
+    if (!this.db) { this.mem.set(item.id, item); return; }
+    return new Promise((res, rej) => {
+      const t = this.db.transaction('items', 'readwrite'); t.objectStore('items').put(item);
+      t.oncomplete = () => res(); t.onerror = () => rej(t.error);
+    });
+  },
   async del(id) {
     if (!this.db) { this.mem.delete(id); return; }
     return new Promise((res, rej) => {
@@ -141,8 +148,8 @@ function bump(el, cls = 'bump') { if (!el || !motionOK()) return; el.classList.r
 const recipes = () => S.items.filter(i => i.kind === 'recipe');
 const bottles = () => S.items.filter(i => i.kind === 'bottle');
 const byId = (id) => S.items.find(i => i.id === id);
-async function save(item) { await Store.put(item); const i = S.items.findIndex(x => x.id === item.id); if (i >= 0) S.items[i] = item; else S.items.push(item); }
-async function remove(id) { await Store.del(id); S.items = S.items.filter(x => x.id !== id); }
+async function save(item) { delete item._tmp; stamp(item); await Store.put(item); const i = S.items.findIndex(x => x.id === item.id); if (i >= 0) S.items[i] = item; else S.items.push(item); markDirty(item.id); }
+async function remove(id) { await Store.del(id); S.items = S.items.filter(x => x.id !== id); snaps.delete(id); if (Sync.on) { Sync.dirty.delete(id); Sync.dels.add(id); persistSync(); scheduleSync(200); } }
 const eff = (r) => r.current || r.base; // recette affichée : modifiée sinon originale
 
 function rarity(rating) {
@@ -266,6 +273,7 @@ ${BOTTLE_SCHEMA}
 Dans "extra", ne remplis que les champs pertinents pour la catégorie. Ce que tu lis sur l'étiquette prime ; complète avec tes connaissances seulement si tu es sûr. Si ce n'est pas une boisson, renvoie {"error": "explication courte"}.`;
 
 async function askClaude({ system, content, useFetch = false }) {
+  if (Sync.on) return askClaudeNas({ system, content, useFetch });
   const key = Prefs.get('apiKey');
   if (!key) throw new Error('NOKEY');
   const headers = {
@@ -281,6 +289,28 @@ async function askClaude({ system, content, useFetch = false }) {
   let data;
   for (let turn = 0; turn < 4; turn++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers, body: JSON.stringify(body) });
+    data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data?.error?.message || ('Erreur ' + r.status));
+    if (data.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: data.content }); continue; }
+    break;
+  }
+  const fetchErr = (data.content || []).find(b => b.type === 'web_fetch_tool_result' && b.content?.type === 'web_fetch_tool_error');
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const a = text.indexOf('{'), z = text.lastIndexOf('}');
+  if (a < 0 || z < a) throw new Error(fetchErr ? 'Ce site refuse la lecture automatique (' + fetchErr.content.error_code + ').' : 'Réponse illisible, réessayez.');
+  const json = JSON.parse(text.slice(a, z + 1));
+  if (json.error) throw new Error(json.error);
+  return json;
+}
+async function askClaudeNas({ system, content, useFetch }) {
+  if (!Sync.claude) throw new Error('Aucune clé Claude n’est configurée sur le NAS.');
+  const messages = [{ role: 'user', content }];
+  const body = { max_tokens: 4000, system, messages };
+  if (useFetch) body.tools = [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3, max_content_tokens: 40000 }];
+  let data;
+  for (let turn = 0; turn < 4; turn++) {
+    let r; try { r = await fetch('api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); }
+    catch { throw new Error('Pas de connexion au NAS. Vérifiez que Tailscale est activé.'); }
     data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data?.error?.message || ('Erreur ' + r.status));
     if (data.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: data.content }); continue; }
@@ -466,6 +496,167 @@ async function receiveMany(blobs) {
 }
 
 /* =====================================================================
+   Synchronisation avec le NAS (base commune). Sans NAS : mode local comme avant.
+   - Chaque modification est horodatée par partie (fiche, ma note, mon favori, chaque article de liste)
+     pour que les modifications de l'un n'écrasent pas celles de l'autre.
+   - Copie locale (IndexedDB) : l'appli marche hors connexion, les envois partent au retour du réseau.
+   ===================================================================== */
+const Sync = { on: false, users: [], claude: false, rev: 0, dirty: new Set(), dels: new Set(), gen: new Map(), busy: false, ok: true, timer: null, needRender: false };
+const snaps = new Map();
+const me = () => Prefs.get('user') || Prefs.get('name') || '';
+function snapOf(it) {
+  const { mine, others, favorite, ratings, favs, ext, updatedAt, baseU, mineU, favU, gone, items, plan, ...base } = it;
+  return {
+    base: JSON.stringify({ ...base, others: (others || []).filter(o => !Sync.users.includes(o.author)) }),
+    mine: JSON.stringify(mine || null), fav: !!favorite,
+    entries: it.kind === 'list' ? new Map([...(items || []), ...(plan || [])].map(e => { const { u, ...r } = e; return [e.id, JSON.stringify(r)]; })) : null,
+  };
+}
+function stamp(it) {
+  const now = Date.now(), old = snaps.get(it.id), cur = snapOf(it);
+  if (!old || old.base !== cur.base) it.baseU = now;
+  if (it.kind !== 'list') { if (!old || old.mine !== cur.mine) it.mineU = now; if (!old || old.fav !== cur.fav) it.favU = now; }
+  if (it.kind === 'list') {
+    it.gone = it.gone || {};
+    for (const e of [...(it.items || []), ...(it.plan || [])]) if (!old || old.entries.get(e.id) !== cur.entries.get(e.id) || !e.u) e.u = now;
+    if (old) for (const id of old.entries.keys()) if (!cur.entries.has(id)) it.gone[id] = now;
+  }
+  snaps.set(it.id, snapOf(it));
+}
+function toServer(it) {
+  const o = clone(it), u = me();
+  if (it.kind !== 'list') {
+    o.ratings = { ...(it.ratings || {}) }; if (u) o.ratings[u] = { ...(it.mine || {}), u: it.mineU || 0 };
+    o.favs = { ...(it.favs || {}) }; if (u && it.kind === 'recipe') o.favs[u] = { v: !!it.favorite, u: it.favU || 0 };
+    o.ext = (it.others || []).filter(x => !Sync.users.includes(x.author));
+    delete o.mine; delete o.others; delete o.favorite; delete o.mineU; delete o.favU;
+  }
+  if (!o.baseU) o.baseU = it.updatedAt || 1;
+  return o;
+}
+function fromServer(o) {
+  const it = { ...o }, u = me();
+  if (o.kind !== 'list') {
+    const r = o.ratings || {}, mine = r[u];
+    it.mine = { rating: mine?.rating ?? null, comment: mine?.comment || '', tastedAt: mine?.tastedAt || '' }; it.mineU = mine?.u || 0;
+    it.others = [...Object.entries(r).filter(([k, v]) => k !== u && v && v.rating != null).map(([k, v]) => ({ author: k, rating: v.rating, comment: v.comment || '', at: v.tastedAt || '' })), ...(o.ext || [])];
+    it.favorite = !!(o.favs || {})[u]?.v; it.favU = (o.favs || {})[u]?.u || 0;
+  }
+  return it;
+}
+function applyServer(o) {
+  const it = fromServer(o), cur = byId(o.id);
+  if (cur) { for (const k of Object.keys(cur)) if (!(k in it)) delete cur[k]; Object.assign(cur, it); }
+  else S.items.push(it);
+  const obj = cur || it;
+  Store.raw(obj); snaps.set(obj.id, snapOf(obj));
+}
+function removeLocal(id) { S.items = S.items.filter(x => x.id !== id); Store.del(id); snaps.delete(id); }
+function persistSync() { Prefs.set('syncRev', Sync.rev); Prefs.set('syncDirty', [...Sync.dirty]); Prefs.set('syncDels', [...Sync.dels]); }
+function markDirty(id) { if (!Sync.on) return; Sync.dirty.add(id); Sync.gen.set(id, (Sync.gen.get(id) || 0) + 1); persistSync(); scheduleSync(400); }
+function scheduleSync(ms = 400) { clearTimeout(Sync.timer); Sync.timer = setTimeout(syncNow, ms); }
+function setSyncOk(ok) {
+  if (Sync.ok === ok) return; Sync.ok = ok;
+  document.body.classList.toggle('offline', !ok);
+}
+function maybeRender() {
+  const a = document.activeElement;
+  if (a && $('#main').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { Sync.needRender = true; return; }
+  Sync.needRender = false; render();
+}
+async function syncNow() {
+  if (!Sync.on || Sync.busy) return;
+  Sync.busy = true; let changed = false;
+  try {
+    for (const id of [...Sync.dels]) { const r = await fetch('api/items/' + encodeURIComponent(id), { method: 'DELETE' }); if (r.ok) Sync.dels.delete(id); else throw new Error('del'); }
+    const ids = [...Sync.dirty];
+    for (let i = 0; i < ids.length; i += 15) {
+      const chunk = ids.slice(i, i + 15), gens = new Map(chunk.map(id => [id, Sync.gen.get(id)]));
+      const items = chunk.map(byId).filter(Boolean).map(toServer);
+      const r = await fetch('api/items', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) });
+      if (!r.ok) throw new Error('push ' + r.status);
+      const j = await r.json();
+      for (const id of chunk) if (Sync.gen.get(id) === gens.get(id)) Sync.dirty.delete(id);
+      for (const o of j.items || []) if (!Sync.dirty.has(o.id)) { applyServer(o); changed = true; }
+      for (const id of chunk) if (!byId(id)) Sync.dirty.delete(id);
+    }
+    let more = true;
+    while (more) {
+      const r = await fetch('api/changes?since=' + Sync.rev, { cache: 'no-store' });
+      if (!r.ok) throw new Error('pull ' + r.status);
+      const j = await r.json();
+      for (const o of j.items) {
+        if (Sync.dirty.has(o.id) || Sync.dels.has(o.id)) continue;
+        if (o.deleted) { if (byId(o.id)) { removeLocal(o.id); changed = true; } }
+        else { const before = JSON.stringify(byId(o.id) || null); applyServer(o); if (JSON.stringify(byId(o.id)) !== before) changed = true; }
+      }
+      Sync.rev = j.rev; more = j.more;
+    }
+    persistSync(); setSyncOk(true);
+  } catch (e) { console.warn('sync', e); persistSync(); setSyncOk(false); }
+  finally {
+    Sync.busy = false;
+    if (changed) maybeRender();
+    if (Sync.dirty.size || Sync.dels.size) scheduleSync(Sync.ok ? 1500 : 8000);
+  }
+}
+async function initSync() {
+  try {
+    const r = await fetch('api/config', { cache: 'no-store' });
+    if (!r.ok) throw 0;
+    const c = await r.json(); if (!Array.isArray(c.users)) throw 0;
+    Prefs.set('server', { users: c.users, claude: !!c.claude, model: c.model, keyHint: c.keyHint || '' });
+  } catch {
+    // Hors ligne mais déjà connu comme appli NAS : on reste en mode NAS avec la copie locale
+    if (!Prefs.get('server')) return false;
+    setSyncOk(false);
+  }
+  const c = Prefs.get('server');
+  Sync.on = true; Sync.users = c.users; Sync.claude = c.claude;
+  Sync.rev = +Prefs.get('syncRev') || 0;
+  Sync.dirty = new Set(Prefs.get('syncDirty') || []); Sync.dels = new Set(Prefs.get('syncDels') || []);
+  for (const id of Sync.dirty) Sync.gen.set(id, 1);
+  document.addEventListener('focusout', () => setTimeout(() => { if (Sync.needRender) maybeRender(); }, 50));
+  addEventListener('online', () => syncNow());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 5000);
+  return true;
+}
+function askUser() {
+  return new Promise(res => {
+    const el = sheet(`<h2>Bienvenue dans Titi-Sti 👋</h2><p style="margin-top:0">Qui êtes-vous ? Votre prénom sert à séparer vos notes et vos favoris.</p>
+      <div style="display:flex;flex-direction:column;gap:10px">${Sync.users.map(u => `<button class="big-btn" data-u="${esc(u)}">${esc(u)}</button>`).join('')}</div>`, () => res());
+    el.querySelectorAll('[data-u]').forEach(b => b.onclick = () => {
+      Prefs.set('user', b.dataset.u); Prefs.set('name', b.dataset.u);
+      for (const it of S.items) if (it.kind !== 'list') { const f = fromServer(toServerRaw(it)); Object.assign(it, f); snaps.set(it.id, snapOf(it)); }
+      closeTop(); render();
+    });
+  });
+}
+// Avant le choix du prénom, les données locales viennent du serveur : on les reconvertit avec le bon prénom
+function toServerRaw(it) { const o = { ...it }; delete o.mine; delete o.others; delete o.favorite; return o; }
+// Import d'une ancienne sauvegarde (téléphone) dans la base commune, sans doublons
+async function importIntoShared(items) {
+  let added = 0, merged = 0;
+  for (const raw of items) {
+    const it = sanitizeItem(raw); if (!it) continue;
+    let ex = byId(it.id);
+    if (!ex && it.kind === 'recipe') ex = recipes().find(r => (it.sourceUrl && r.sourceUrl === it.sourceUrl) || norm(eff(r).title) === norm(eff(it).title));
+    if (!ex && it.kind === 'bottle') ex = bottles().find(b => norm(b.base.name) === norm(it.base.name) && norm(b.base.brand) === norm(it.base.brand));
+    if (it.kind === 'list') { if (byId(it.id)) it.id = 'list-' + uid(); ex = null; }
+    if (ex && ex.kind === it.kind) {
+      if (ex.mine?.rating == null && it.mine?.rating != null) ex.mine = it.mine;
+      if (it.favorite) ex.favorite = true;
+      if (!ex.photo && it.photo) ex.photo = it.photo;
+      const ext = (it.others || []).filter(o => !Sync.users.includes(o.author) && !(ex.others || []).some(x => x.author === o.author));
+      if (ext.length) ex.others = [...(ex.others || []), ...ext];
+      await save(ex); merged++;
+    } else { await save(it); added++; }
+  }
+  return { added, merged };
+}
+
+/* =====================================================================
    Navigation : écrans empilés + bouton retour Android
    ===================================================================== */
 // Une seule entrée d'historique « sentinelle » : le bouton retour d'Android ferme l'écran du dessus.
@@ -605,25 +796,33 @@ function renderSettings() {
   const lb = Prefs.get('lastBackup'), days = lb ? Math.floor((Date.now() - lb) / 864e5) : null;
   const seg = (k, opts) => `<div class="seg" data-seg="${k}">${opts.map(([v, l]) => `<button data-v="${v}" class="${Prefs.get(k) === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   return `<div class="set">
-    <div class="box"><h3>Moi</h3>
-      <div class="field"><label>Mon prénom</label><input id="p-name" value="${esc(Prefs.get('name'))}" placeholder="Affiché sur les cartes que j’envoie"></div></div>
+    ${Sync.on ? `<div class="box"><h3>Base commune (NAS)</h3>
+      <div>${Sync.ok ? '🟢 Connecté' : '🟠 Hors connexion : vos modifications partiront au retour du réseau'}${Sync.dirty.size ? ` · ${Sync.dirty.size} en attente` : ''}</div>
+      <div>Je suis <b>${esc(me())}</b></div><button class="big-btn sec" id="p-who">Changer d’utilisateur</button></div>`
+    : `<div class="box"><h3>Moi</h3>
+      <div class="field"><label>Mon prénom</label><input id="p-name" value="${esc(Prefs.get('name'))}" placeholder="Affiché sur les cartes que j’envoie"></div></div>`}
     <div class="box"><h3>Affichage</h3>
       <div class="field"><label>Taille du texte</label>${seg('fs', [['n', 'Normal'], ['l', 'Grand'], ['xl', 'Très grand']])}</div>
       <div class="field"><label>Thème</label>${seg('theme', [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']])}</div></div>
     <div class="box"><h3>Sauvegarde</h3>
-      ${days == null ? '<div class="warn">Aucune sauvegarde pour l’instant.</div>' : days > 30 ? `<div class="warn">Dernière sauvegarde il y a ${days} jours.</div>` : `<div>Dernière sauvegarde : il y a ${days} jour${days > 1 ? 's' : ''}.</div>`}
+      ${Sync.on ? '<div class="hint" style="color:var(--muted);font-size:.85rem">Les données sont sur le NAS (sauvegardées avec lui). L’export reste une copie de secours. Pour migrer une ancienne appli : exportez-la, puis « Importer une sauvegarde » ici.</div>' : ''}
+      ${Sync.on ? '' : days == null ? '<div class="warn">Aucune sauvegarde pour l’instant.</div>' : days > 30 ? `<div class="warn">Dernière sauvegarde il y a ${days} jours.</div>` : `<div>Dernière sauvegarde : il y a ${days} jour${days > 1 ? 's' : ''}.</div>`}
       <button class="big-btn" id="export">${ICONS.file} Exporter toutes mes données</button>
       <button class="big-btn sec" id="import-file">Importer une sauvegarde ou une carte</button>
       <div class="hint" style="font-size:.85rem;color:var(--muted)">${recipes().length} recettes · ${bottles().length} bouteilles. Le fichier contient aussi les photos. Rangez-le sur le NAS (appli Synology Drive) ou dans vos mails.</div></div>
-    <div class="box"><h3>Import intelligent (Claude)</h3>
+    ${Sync.on ? `<div class="box"><h3>Import intelligent (Claude)</h3>
+      <div>${Sync.claude ? `✅ Clé active sur le NAS <span style="color:var(--muted)">${esc(Prefs.get('server')?.keyHint || '')}</span>` : '⚠️ Aucune clé : les imports par lien, photo ou PDF sont désactivés.'}</div>
+      <div class="field"><label>${Sync.claude ? 'Remplacer la clé (expirée, nouvelle…)' : 'Coller la clé Claude'}</label><input id="p-nkey" type="password" placeholder="sk-ant-…" autocomplete="off">
+        <div class="hint">Elle est vérifiée puis enregistrée sur le NAS uniquement, pour vous deux. Créez-la sur console.anthropic.com.</div></div>
+      <button class="big-btn sec" id="p-savekey">Enregistrer la clé</button></div>` : `<div class="box"><h3>Import intelligent (Claude)</h3>
       <div class="field"><label>Clé API Anthropic</label><input id="p-key" type="password" value="${esc(Prefs.get('apiKey'))}" placeholder="sk-ant-…" autocomplete="off"><div class="hint">Reste uniquement dans ce téléphone. Plafond conseillé : 5 € dans la console Anthropic.</div></div>
-      <div class="field"><label>Modèle</label><input id="p-model" value="${esc(Prefs.get('model'))}"><div class="hint">Par défaut : claude-haiku-5-5 (le moins cher). Si l’import par lien échoue, essayez claude-sonnet-5-5.</div></div></div>
+      <div class="field"><label>Modèle</label><input id="p-model" value="${esc(Prefs.get('model'))}"><div class="hint">Par défaut : claude-haiku-5-5 (le moins cher). Si l’import par lien échoue, essayez claude-sonnet-5-5.</div></div></div>`}
     <div class="box"><h3>Courses</h3>
       <div class="field"><label>Mon magasin</label><select id="p-store">${Object.entries(STORES).map(([k, v]) => `<option value="${k}" ${curStore() === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
         <div class="hint">Range la liste dans l’ordre des rayons de ce magasin.</div></div>
       <button class="big-btn sec" id="edit-aisles">Ajuster l’ordre des rayons ›</button></div>
-    <div class="box"><h3>Exemples</h3><button class="big-btn danger" id="del-demo">Supprimer les cartes d’exemple</button></div>
-    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v${APP_VERSION} · données 100 % locales</p></div>`;
+    ${S.items.some(i => i.demo) ? `<div class="box"><h3>Exemples</h3><button class="big-btn danger" id="del-demo">Supprimer les cartes d’exemple</button></div>` : ''}
+    <p style="text-align:center;color:var(--muted);font-size:.8rem">Titi-Sti · v${APP_VERSION} · ${Sync.on ? 'base commune sur le NAS' : 'données 100 % locales'}</p></div>`;
 }
 
 function bindMain() {
@@ -647,15 +846,27 @@ function bindOpen() {
 }
 function bindSettings(el) {
   const q = (x) => el.querySelector(x);
-  q('#p-name').onchange = e => Prefs.set('name', e.target.value.trim());
-  q('#p-key').onchange = e => { Prefs.set('apiKey', e.target.value.trim()); toast('Clé enregistrée'); };
-  q('#p-model').onchange = e => Prefs.set('model', e.target.value.trim() || 'claude-haiku-5-5');
+  const on = (sel, ev, f) => { const x = q(sel); if (x) x[ev] = f; };
+  on('#p-name', 'onchange', e => Prefs.set('name', e.target.value.trim()));
+  on('#p-key', 'onchange', e => { Prefs.set('apiKey', e.target.value.trim()); toast('Clé enregistrée'); });
+  on('#p-model', 'onchange', e => Prefs.set('model', e.target.value.trim() || 'claude-haiku-5-5'));
+  on('#p-who', 'onclick', () => { closeAll(); askUser(); });
+  on('#p-savekey', 'onclick', async () => {
+    const k = q('#p-nkey').value.trim(); if (!k) return toast('Collez d’abord la clé');
+    const r = await withLoading('Vérification de la clé…', async () => {
+      const res = await fetch('api/claude-key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: k }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || ('Erreur ' + res.status));
+      return j;
+    }, null, 'Clé non enregistrée');
+    if (r) { Sync.claude = true; Prefs.set('server', { ...(Prefs.get('server') || {}), claude: true, keyHint: r.keyHint }); toast('✅ Clé enregistrée sur le NAS'); openSettings(true); }
+  });
   el.querySelectorAll('[data-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => { Prefs.set(seg.dataset.seg, b.dataset.v); applyLook(); render(); openSettings(true); }));
   q('#export').onclick = exportAll;
   q('#import-file').onclick = importFile;
   q('#p-store').onchange = e => { Prefs.set('store', e.target.value); render(); toast('Magasin : ' + STORES[e.target.value].label); };
   q('#edit-aisles').onclick = () => openAisleEditor();
-  q('#del-demo').onclick = async () => {
+  if (q('#del-demo')) q('#del-demo').onclick = async () => {
     const demo = S.items.filter(i => i.demo); if (!demo.length) return toast('Aucun exemple restant');
     if (!await confirmSheet(`Supprimer ${demo.length} carte(s) d’exemple ?`, 'Supprimer')) return;
     for (const d of demo) await remove(d.id); toast('Exemples supprimés'); render();
@@ -1178,6 +1389,12 @@ async function receiveData(data) {
     if (data.type === 'liste') return handleIncoming(data.payload);
     if (data.type === 'sauvegarde') {
       const items = data.items || [];
+      if (Sync.on) {
+        if (!await confirmSheet(`Ajouter ${items.length} éléments à la base commune ? Les doublons sont fusionnés (vos notes et favoris conservés).`, 'Importer', false)) return;
+        const r = await withLoading('Import dans la base commune…', () => importIntoShared(items));
+        if (r) { render(); toast(`${r.added} ajouté${r.added > 1 ? 's' : ''} · ${r.merged} fusionné${r.merged > 1 ? 's' : ''}`); }
+        return;
+      }
       if (!await confirmSheet(`Importer ${items.length} cartes ? Les cartes existantes plus récentes sont conservées.`, 'Importer', false)) return;
       let n = 0;
       for (const raw of items) { const it = sanitizeItem(raw); if (!it) continue; const cur = byId(it.id); if (!cur || (it.updatedAt || 0) > (cur.updatedAt || 0)) { const keep = it.updatedAt; await Store.put(it); n++; } }
@@ -1269,7 +1486,7 @@ function importText(prefill = '') {
     if (j) editRecipe({ base: cleanRecipe(j), current: null }, '✨ Brouillon rempli par Claude : vérifiez avant d’enregistrer.');
   };
 }
-async function withLoading(msg, fn, fallback) {
+async function withLoading(msg, fn, fallback, errTitle = 'Import impossible') {
   const el = sheet(`<div class="loading"><div class="spinner"></div><b>${esc(msg)}</b><span style="color:var(--muted);font-size:.9rem">Quelques secondes…</span></div>`);
   try { const r = await fn(); if (stack.at(-1)?.el === el) closeTop(); return r; }
   catch (e) {
@@ -1279,7 +1496,7 @@ async function withLoading(msg, fn, fallback) {
     } else if (fallback) {
       const a = await previewSheet({ title: 'Import impossible', body: `<p>${esc(e.message)}</p><p>${esc(fallback.hint)}</p>`, actions: [['fb', fallback.label], ['ok', 'Annuler', 'sec']] });
       if (a === 'fb') fallback.run();
-    } else previewSheet({ title: 'Import impossible', body: `<p>${esc(e.message)}</p>`, actions: [['ok', 'OK', 'sec']] });
+    } else previewSheet({ title: errTitle, body: `<p>${esc(e.message)}</p>`, actions: [['ok', 'OK', 'sec']] });
     return null;
   }
 }
@@ -1346,7 +1563,7 @@ function weekStartOf(ts) {
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime();
 }
 const fmtDay = (ts) => new Date(ts).toLocaleDateString('fr-CH', { day: 'numeric', month: 'short' }).replace('.', '');
-const allLists = () => S.items.filter(i => i.kind === 'list').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+const allLists = () => { const ls = S.items.filter(i => i.kind === 'list').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); const real = ls.filter(l => !l._tmp); return real.length ? real : ls; };
 function listLabel(l) {
   if (l.name) return l.name;
   const t = new Date(l.createdAt || Date.now()).toLocaleDateString('fr-CH', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '');
@@ -1368,8 +1585,10 @@ function newList(extra = {}) {
   S.items.push(l); return l;
 }
 function getList() {
+  // Liste « provisoire » (jamais enregistrée) : remplacée dès qu'une vraie liste arrive du NAS
+  S.items = S.items.filter(i => !(i._tmp && S.items.some(x => x.kind === 'list' && !x._tmp)));
   let l = S.listId && byId(S.listId);
-  if (!l || l.kind !== 'list') { l = allLists()[0] || newList(); S.listId = l.id; }
+  if (!l || l.kind !== 'list') { l = allLists()[0] || newList({ _tmp: true }); S.listId = l.id; }
   return l;
 }
 async function saveList(l) { await save(l); }
@@ -1617,6 +1836,7 @@ async function shareList() {
   const el = sheet(`<h2>Partager la liste</h2>
     <div class="box" style="margin:0 0 12px;white-space:pre-wrap;font-size:.92rem;max-height:30vh;overflow:auto">${esc(text)}</div>
     <button class="big-btn" data-go>${ICONS.share} Partager (WhatsApp, mail…)</button>
+    <div class="btn-row" style="margin:10px 0 0"><button class="big-btn sec" data-txt>📝 Vers mes notes</button><button class="big-btn sec" data-copy>📋 Copier</button></div>
     <div style="font-size:.85rem;color:var(--muted);text-align:center;margin:8px 0 14px">Le message contient la liste lisible + un fichier à ouvrir avec Titi-Sti (appui long → Partager → Titi-Sti).</div>
     <div class="section-label" style="padding:0 0 6px">Ou en direct, à scanner</div><div id="lqr" style="display:flex;flex-direction:column;align-items:center;gap:6px"><div class="spinner"></div></div>`);
   const file = titiFile(`Courses - Titi-Sti.txt`, text, { app: APP_ID, type: 'liste', payload: p });
@@ -1625,6 +1845,11 @@ async function shareList() {
     try { if (navigator.share) { await navigator.share({ title: 'Liste de courses', text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(text); toast('Liste copiée'); } catch { toast('Partage indisponible'); }
   };
+  el.querySelector('[data-txt]').onclick = async () => {
+    try { if (navigator.share) { await navigator.share({ title: 'Liste de courses', text }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('Liste copiée : collez-la dans vos notes'); } catch { toast('Copie impossible'); }
+  };
+  el.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(text); toast('📋 Liste copiée'); } catch { toast('Copie impossible'); } };
   const z = el.querySelector('#lqr');
   try {
     const url = appBase() + '#c=' + await packPayload(p);
@@ -1777,7 +2002,9 @@ async function start() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
   await Store.open();
   S.items = await Store.all();
-  if (!Prefs.get('seeded') && !S.items.length) { for (const it of seed()) await save(it); Prefs.set('seeded', true); }
+  const nas = await initSync();
+  for (const it of S.items) snaps.set(it.id, snapOf(it));
+  if (!nas && !Prefs.get('seeded') && !S.items.length) { for (const it of seed()) await save(it); Prefs.set('seeded', true); }
   document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => {
     closeAll(); const changed = S.tab !== b.dataset.tab; S.tab = b.dataset.tab; S.q = '';
     const m = $('#main'); if (changed) { m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); setTimeout(() => m.classList.remove('enter'), 900); }
@@ -1787,7 +2014,8 @@ async function start() {
   let framed = false; try { framed = window.self !== window.top; } catch { framed = true; }
   if (framed) { const d = document.createElement('div'); d.className = 'preview-banner'; d.textContent = 'Aperçu : l’import Claude, le partage et la sauvegarde ne marchent qu’une fois l’appli installée sur le téléphone.'; document.body.prepend(d); }
   render();
-  if (!Prefs.get('name') && !location.hash.startsWith('#c=')) askName();
+  if (Sync.on) { if (!Sync.users.includes(Prefs.get('user'))) askUser(); syncNow(); }
+  else if (!Prefs.get('name') && !location.hash.startsWith('#c=')) askName();
   await checkIncoming();
   window.addEventListener('hashchange', checkIncoming);
   checkUpdate();

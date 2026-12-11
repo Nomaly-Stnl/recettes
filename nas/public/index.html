@@ -4041,7 +4041,14 @@ async function receiveData(data) {
     if (data.type === 'sauvegarde') {
       const items = data.items || [];
       if (Sync.on) {
-        if (!await confirmSheet(`Ajouter ${items.length} éléments à la base commune ? Les doublons sont fusionnés (vos notes et favoris conservés).`, 'Importer', false)) return;
+        const by = String(data.by || '').trim();
+        if (by && by.toLowerCase() !== me().toLowerCase()) {
+          const a = await previewSheet({ title: '⚠️ Ce n’est pas votre sauvegarde',
+            body: `<p>Ce fichier a été exporté par <b>${esc(by)}</b>. Vous êtes connecté en tant que <b>${esc(me())}</b> : les notes qu’il contient vous seraient attribuées.</p><p>Importez seulement <b>votre propre</b> sauvegarde, depuis votre téléphone.</p>`,
+            actions: [['no', 'Annuler'], ['go', 'Importer quand même', 'danger']] });
+          if (a !== 'go') return;
+        }
+        if (!await confirmSheet(`Importer ${items.length} éléments dans la base commune ? Rien n’est écrasé : ce qui existe déjà est conservé, seuls les éléments manquants (et vos notes manquantes) sont ajoutés.`, 'Importer', false)) return;
         const r = await withLoading('Import dans la base commune…', () => importIntoShared(items));
         if (r) { render(); toast(`${r.added} ajouté${r.added > 1 ? 's' : ''} · ${r.merged} fusionné${r.merged > 1 ? 's' : ''}`); }
         return;

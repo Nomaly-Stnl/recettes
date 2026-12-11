@@ -42,6 +42,23 @@ const since = db.prepare('SELECT id, rev, deleted, data FROM items WHERE rev > ?
 const nextRev = () => { const r = (+(getMeta.get('rev')?.v || 0)) + 1; setMeta.run('rev', String(r)); return r; };
 const curRev = () => +(getMeta.get('rev')?.v || 0);
 
+/* ---------- Sauvegarde automatique : une copie complète de la base par jour, 14 jours gardés ---------- */
+const BACKUP_DIR = path.join(DATA_DIR, 'sauvegardes');
+function dailyBackup() {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const d = new Date(), day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const file = path.join(BACKUP_DIR, `titi-sti-${day}.db`);
+    if (fs.existsSync(file)) return;
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    const all = fs.readdirSync(BACKUP_DIR).filter(f => /^titi-sti-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+    for (const f of all.slice(0, Math.max(0, all.length - 14))) fs.unlinkSync(path.join(BACKUP_DIR, f));
+    console.log('Sauvegarde du jour :', path.basename(file));
+  } catch (e) { console.error('Sauvegarde impossible :', e.message); }
+}
+dailyBackup();
+setInterval(dailyBackup, 60 * 60 * 1000);
+
 /* ---------- Fusion : chacun garde ses données personnelles, la liste de courses fusionne article par article ---------- */
 const PERSONAL = ['ratings', 'favs'];
 const LIST_ARRAYS = ['plan', 'items'];

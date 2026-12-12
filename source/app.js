@@ -4,7 +4,7 @@
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.1.1';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },

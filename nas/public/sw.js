@@ -1,5 +1,5 @@
 // Service worker : met l'appli en cache (hors connexion) et reçoit les partages Android vers Titi-Sti.
-const CACHE = 'titi-sti-v14';
+const CACHE = 'titi-sti-v15';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

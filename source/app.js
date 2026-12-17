@@ -4,7 +4,7 @@
    ===================================================================== */
 
 const APP_ID = 'recettes-bar';
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const RECIPE_CATS = {
   entree:  { label: 'Entrée',   color: '#6a9f3c' },
   plat:    { label: 'Plat',     color: '#c4572e' },
@@ -701,11 +701,21 @@ function screen(title, inner, actions = '') {
   el.querySelector('[data-back]').onclick = () => closeTop();
   return el;
 }
+// Dernier bouton touché : les menus « sortent » de lui (origin-aware)
+let lastTap = { el: null, t: 0 };
+addEventListener('pointerdown', e => { const b = e.target.closest?.('button,.c-text,[data-grip]'); if (b) lastTap = { el: b, t: Date.now() }; }, true);
 function sheet(inner, onClose) {
   const el = document.createElement('div'); el.className = 'backdrop';
   el.innerHTML = `<div class="sheet"><div class="grab"></div>${inner}</div>`;
   el.addEventListener('click', e => { if (e.target === el) closeTop(); });
-  pushScreen(el, onClose); return el;
+  pushScreen(el, onClose);
+  const sh = el.firstElementChild, src = lastTap.el;
+  if (src && Date.now() - lastTap.t < 900 && src.isConnected && !sh.contains(src) && motionOK()) {
+    const o = src.getBoundingClientRect(), r = sh.getBoundingClientRect();
+    if (o.width) { sh.style.transformOrigin = `${o.left + o.width / 2 - r.left}px ${o.top + o.height / 2 - r.top}px`; sh.classList.add('from-origin'); }
+    if (src.id === 'fab') { src.classList.add('open'); const off = () => src.classList.remove('open'); const prev = stack.at(-1).onClose; stack.at(-1).onClose = () => { off(); prev && prev(); }; }
+  }
+  return el;
 }
 function previewSheet({ title, body, actions }) {
   return new Promise(res => {
@@ -718,18 +728,35 @@ function confirmSheet(msg, okLabel = 'Confirmer', danger = true) {
   return previewSheet({ title: msg, body: '', actions: [['ok', okLabel, danger ? 'danger' : ''], ['no', 'Annuler', 'sec']] }).then(a => a === 'ok');
 }
 let toastT;
-function toast(msg) {
+function toast(msg, action) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
-  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
-  clearTimeout(toastT); toastT = setTimeout(() => t.remove(), 2600);
+  const t = document.createElement('div'); t.className = 'toast' + (action ? ' has-act' : ''); t.textContent = msg; document.body.appendChild(t);
+  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.remove(); action.fn(); }; t.appendChild(b); }
+  clearTimeout(toastT); toastT = setTimeout(() => t.remove(), action ? 4500 : 2600);
 }
 
 /* =====================================================================
    Rendu principal (onglets)
    ===================================================================== */
+// 1 · Onglet qui glisse : le bord avant part en premier, l'arrière rattrape
+let tabIdx = -1;
+function moveTabInd() {
+  const nav = document.querySelector('.tabbar'); if (!nav) return;
+  let ind = nav.querySelector('.tab-ind'); if (!ind) { ind = document.createElement('span'); ind.className = 'tab-ind'; nav.prepend(ind); }
+  const btns = [...nav.querySelectorAll('button')], i = btns.findIndex(b => b.dataset.tab === S.tab), b = btns[i]; if (!b) return;
+  const nr = nav.getBoundingClientRect(), r = b.getBoundingClientRect();
+  const L = r.left - nr.left, R = nr.right - r.right;
+  ind.classList.toggle('to-right', i > tabIdx); ind.classList.toggle('to-left', i < tabIdx);
+  if (tabIdx < 0) ind.classList.add('instant');
+  ind.style.left = L + 'px'; ind.style.right = R + 'px'; ind.style.top = (r.top - nr.top) + 'px'; ind.style.height = r.height + 'px';
+  if (tabIdx < 0) { void ind.offsetWidth; ind.classList.remove('instant'); }
+  tabIdx = i;
+}
+addEventListener('resize', () => { tabIdx = -1; moveTabInd(); });
 function render() {
   document.body.dataset.tab = S.tab;
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  moveTabInd();
   $('#fab').classList.toggle('hidden', S.tab === 'courses');
   const main = $('#main');
   if (S.tab === 'recipes') main.innerHTML = renderRecipes();
@@ -921,14 +948,14 @@ function openRecipe(id, replace) {
       ${r.others?.length ? `<h3>Avis reçus</h3>${r.others.map(o => `<div class="avis" style="border-color:var(--paper-line)"><b>${esc(o.author)}</b>${fmtNote(o.rating)}/10${o.comment ? `<div class="notes" style="opacity:.75">${esc(o.comment)}</div>` : ''}</div>`).join('')}` : ''}
       ${d.tags?.length ? `<p style="font-family:system-ui;opacity:.7">${d.tags.map(t => '#' + esc(t)).join(' ')}</p>` : ''}
       ${r.sourceUrl ? `<p style="font-family:system-ui;font-size:.85rem;opacity:.7">Source : <a class="link" href="${esc(r.sourceUrl)}" target="_blank" rel="noopener">${esc(r.sourceUrl)}</a></p>` : ''}
-      <button class="big-btn danger" data-del style="margin-top:24px">${ICONS.trash} Supprimer la recette</button>
+      <button class="big-btn danger" data-del style="margin-top:24px">${ICONS.trash} <span>Maintenir pour supprimer</span></button>
     </div>`;
     body.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { servings = Math.max(1, servings + +b.dataset.s); draw(); });
     body.querySelector('[data-rate]').onclick = () => rateItem(r);
     body.querySelector('[data-cart]').onclick = () => addIngredientsSheet(r, servings && d.servings ? servings / d.servings : 1);
     body.querySelector('[data-cook]').onclick = () => cookMode(d, servings && d.servings ? servings / d.servings : 1, c.color);
     const o = body.querySelector('[data-orig]'); if (o) o.onclick = () => showOriginal(r);
-    body.querySelector('[data-del]').onclick = async () => { if (await confirmSheet('Supprimer « ' + d.title + ' » ?', 'Supprimer')) { await remove(r.id); closeTop(); render(); toast('Recette supprimée'); } };
+    holdDelete(body.querySelector('[data-del]'), async () => { await remove(r.id); closeTop(); render(); toast('Recette supprimée'); });
   };
   draw();
   el.querySelector('[data-favb]').onclick = async (e) => {
@@ -1052,14 +1079,14 @@ function openBottle(id, replace) {
       ${b.others?.length ? `<div class="box"><h3>Avis reçus</h3>${b.others.map(o => `<div class="avis"><b>${esc(o.author)}</b>${fmtNote(o.rating)}/10${o.comment ? `<div class="notes" style="color:var(--muted)">${esc(o.comment)}</div>` : ''}</div>`).join('')}</div>` : ''}
       ${d.description ? `<div class="box"><h3>Description</h3><div class="notes">${esc(d.description)}</div></div>` : ''}
       ${kv.length ? `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
-      <button class="big-btn danger" data-del style="margin-top:10px">${ICONS.trash} Supprimer la bouteille</button></div>`,
+      <button class="big-btn danger" data-del style="margin-top:10px">${ICONS.trash} <span>Maintenir pour supprimer</span></button></div>`,
     `<button class="icon-btn" data-share aria-label="Partager">${ICONS.share}</button><button class="icon-btn" data-edit aria-label="Modifier">${ICONS.edit}</button>`);
   el.style.setProperty('--cat', c.color); el.classList.add('has-hero');
   if (b.photo) el.style.setProperty('--hero', `url("${b.photo}")`);
   el.querySelector('[data-rate]').onclick = () => rateItem(b);
   el.querySelector('[data-edit]').onclick = () => editBottle(b);
   el.querySelector('[data-share]').onclick = () => shareCard(b);
-  el.querySelector('[data-del]').onclick = async () => { if (await confirmSheet('Supprimer « ' + d.name + ' » ?', 'Supprimer')) { await remove(b.id); closeTop(); render(); toast('Bouteille supprimée'); } };
+  holdDelete(el.querySelector('[data-del]'), async () => { await remove(b.id); closeTop(); render(); toast('Bouteille supprimée'); });
   replace ? replaceTop(el) : pushScreen(el);
 }
 function rateItem(b) {
@@ -1511,9 +1538,17 @@ function importText(prefill = '') {
   };
 }
 async function withLoading(msg, fn, fallback, errTitle = 'Import impossible') {
-  const el = sheet(`<div class="loading"><div class="spinner"></div><b>${esc(msg)}</b><span style="color:var(--muted);font-size:.9rem">Quelques secondes…</span></div>`);
-  try { const r = await fn(); if (stack.at(-1)?.el === el) closeTop(); return r; }
+  const el = sheet(`<div class="loading"><div class="prog"><i></i><b>${esc(msg)}</b></div><span style="color:var(--muted);font-size:.9rem">Quelques secondes…</span></div>`);
+  const bar = el.querySelector('.prog'), fill = bar.querySelector('i'), t0 = Date.now(); let raf = 0;
+  const tick = () => { const p = 1 - Math.exp(-(Date.now() - t0) / 7000); fill.style.transform = `scaleX(${0.06 + 0.86 * p})`; raf = requestAnimationFrame(tick); };
+  requestAnimationFrame(() => { bar.classList.add('go'); tick(); });
+  try {
+    const r = await fn(); cancelAnimationFrame(raf);
+    if (r) { bar.classList.add('ok'); fill.style.transform = 'scaleX(1)'; bar.querySelector('b').textContent = '✓ C’est prêt'; await new Promise(z => setTimeout(z, motionOK() ? 450 : 0)); }
+    if (stack.at(-1)?.el === el) closeTop(); return r;
+  }
   catch (e) {
+    cancelAnimationFrame(raf);
     if (stack.at(-1)?.el === el) closeTop();
     if (e.message === 'NOKEY') {
       if (await confirmSheet('Ajoutez d’abord votre clé API Claude dans Réglages.', 'Aller aux réglages', false)) { closeAll(); openSettings(); }
@@ -1683,9 +1718,9 @@ function renderCourses() {
   const l = getList(), [placed, toPlace] = splitTodo(l), done = l.items.filter(i => i.checked), freq = frequentItems(l);
   const n = placed.length + toPlace.length;
   const row = (it, ranked) => `<div class="c-item ${it.checked ? 'done' : ''} ${it.id === flashId ? 'flash' : ''}" data-row="${it.id}" ${ranked ? 'data-ranked="1"' : ''}>
-      <button class="c-check" data-ck="${it.id}" aria-label="Cocher">${it.checked ? '✓' : ''}</button>
+      ${it.checked ? '<span class="c-grip off"></span>' : `<span class="c-grip" data-grip="${it.id}" aria-label="Déplacer">⠿</span>`}
       <button class="c-text" data-ed="${it.id}">${itemText(it) ? `<b>${esc(itemText(it))}</b> ` : ''}${esc(it.name)}${it.from ? `<small>${esc(it.from)}</small>` : ''}</button>
-      ${it.checked ? '' : `<span class="c-grip" data-grip="${it.id}" aria-label="Déplacer">⠿</span>`}</div>`;
+      <button class="c-check" data-ck="${it.id}" aria-label="Cocher">${it.checked ? '✓' : ''}</button></div>`;
   return `<header class="topbar"><div class="tb-row"><h1>Courses</h1>
       <button class="icon-btn" data-c="hist" aria-label="Historique">${CLOCK}</button>
       <button class="icon-btn" data-c="share" aria-label="Partager">${ICONS.share}</button><button class="icon-btn" data-settings aria-label="Réglages">${ICONS.gear}</button></div></header>
@@ -1696,7 +1731,7 @@ function renderCourses() {
         <form class="c-add" data-form="plan"><input id="c-plan" list="c-recipes" placeholder="Ajouter un plat (ex. Paella)" autocomplete="off"><button aria-label="Ajouter">+</button></form>
         <datalist id="c-recipes">${recipes().map(r => `<option value="${esc(eff(r).title)}">`).join('')}</datalist>
       </section>
-      <section class="box c-list"><div class="c-head"><h3>🛒 À acheter ${n ? `<span class="c-count">${n}</span>` : ''}</h3>
+      <section class="box c-list"><div class="c-head">${l.items.length ? glassGauge(done.length / l.items.length) : ''}<h3>À acheter ${n ? `<span class="c-count">${n}</span>` : ''}</h3>
           <button class="chip ${wakeLockCourses ? 'on' : ''}" data-c="shop">🛒 En magasin</button></div>
         <form class="c-add" data-form="item"><input id="c-item" placeholder="Ajouter un article (ex. 6 œufs)" autocomplete="off" enterkeyhint="done"><button aria-label="Ajouter">+</button></form>
         ${freq.length ? `<div class="c-freq">${freq.map(f => `<button class="chip" data-fq="${esc(f)}">+ ${esc(f)}</button>`).join('')}</div>` : ''}
@@ -1706,7 +1741,10 @@ function renderCourses() {
         ${placed.map(i => row(i, true)).join('')}
         </div>
         ${!n ? (done.length ? '<div class="c-empty c-party">Tout est dans le panier 🎉</div>' : '<div class="c-empty">La liste est vide. Ajoutez des articles ci-dessus, ou depuis une recette (bouton 🛒).</div>') : ''}
-        ${done.length ? `<button class="big-btn c-finish" data-c="finish">✓ Courses terminées</button><div class="c-aisle">✓ Dans le panier · ${done.length}</div>${done.map(i => row(i, false)).join('')}` : ''}
+        ${done.length ? `<button class="big-btn c-finish" data-c="finish">✓ Courses terminées</button>` : ''}
+        ${l.items.length || l.plan.length ? `<button class="c-restart" data-c="restart">↻ Recommencer une liste</button>` : ''}
+        ${n ? '<p class="c-tip">Appui long sur un article pour le supprimer</p>' : ''}
+        ${done.length ? `<div class="c-aisle">✓ Dans le panier · ${done.length}</div>${done.map(i => row(i, false)).join('')}` : ''}
       </section></div>`;
 }
 function bindCourses() {
@@ -1737,7 +1775,14 @@ function bindCourses() {
     } else delete it.ckAt;
     await rerender();
   });
-  document.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editListItem(l, l.items.find(x => x.id === b.dataset.ed)));
+  document.querySelectorAll('[data-ed]').forEach(b => {
+    b.onclick = () => editListItem(l, l.items.find(x => x.id === b.dataset.ed));
+    holdToConfirm(b, b.closest('.c-item'), async () => {
+      const it = l.items.find(x => x.id === b.dataset.ed); if (!it) return;
+      const idx = l.items.indexOf(it); l.items.splice(idx, 1); await saveList(l); render();
+      toast(`🗑 ${it.name} supprimé`, { label: 'Annuler', fn: async () => { const cur = getList(); cur.items.splice(Math.min(idx, cur.items.length), 0, it); flashId = it.id; await saveList(cur); render(); flashId = null; } });
+    });
+  });
   document.querySelectorAll('[data-grip]').forEach(g => bindDrag(g, l));
   document.querySelectorAll('[data-pd]').forEach(b => b.onclick = async () => { const p = l.plan.find(x => x.id === b.dataset.pd); p.done = !p.done; if (p.done) sparkle(b, 6); await new Promise(r => setTimeout(r, p.done && motionOK() ? 200 : 0)); await rerender(); });
   document.querySelectorAll('[data-px]').forEach(b => b.onclick = async () => { l.plan = l.plan.filter(x => x.id !== b.dataset.px); await rerender(); });
@@ -1747,13 +1792,25 @@ function bindCourses() {
     if (a === 'share') return shareList();
     if (a === 'hist') return openHistory();
     if (a === 'finish') return finishShopping(l);
+    if (a === 'restart') return restartList(l);
     if (a === 'shop') {
       if (wakeLockCourses) { try { wakeLockCourses.release(); } catch { } wakeLockCourses = null; toast('Mode magasin désactivé'); }
       else { try { wakeLockCourses = await navigator.wakeLock.request('screen'); wakeLockCourses.addEventListener?.('release', () => { wakeLockCourses = null; }); toast('🛒 Mode magasin : l’écran reste allumé'); } catch { toast('Écran toujours allumé indisponible'); } }
       return render();
     }
   });
+  const gz = document.querySelector('.c-glass');
+  if (gz) requestAnimationFrame(() => requestAnimationFrame(() => { const to = +gz.dataset.to; gz.style.setProperty('--fill', to); if (to >= 1 && glassPrev < 1) { gz.classList.add('full'); sparkle(gz, 10, ['#9fe3cf', '#5fbf9f', '#f6d365']); } glassPrev = to; }));
   rescueLate(l);
+}
+// Verre de gin-tonic : se remplit à mesure que le panier se remplit
+let glassPrev = 0;
+function glassGauge(to) {
+  return `<span class="c-glass" data-to="${to.toFixed(3)}" style="--fill:${glassPrev}" title="${Math.round(to * 100)} % dans le panier">
+    <svg viewBox="0 0 32 36"><defs><clipPath id="gq"><path d="M5 4h22l-2.6 27.2a3 3 0 0 1-3 2.8H10.6a3 3 0 0 1-3-2.8z"/></clipPath></defs>
+      <g clip-path="url(#gq)"><g class="gl-liq"><path class="gl-wave" d="M-32 4q4-3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0V40h-64z"/></g></g>
+      <path d="M5 4h22l-2.6 27.2a3 3 0 0 1-3 2.8H10.6a3 3 0 0 1-3-2.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9 8l1.6 20" stroke="#fff" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/></svg></span>`;
 }
 // Glisser-déposer (poignée ⠿) : la nouvelle place est retenue pour cet article, pour toutes les prochaines listes
 function bindDrag(grip, l) {
@@ -1762,24 +1819,26 @@ function bindDrag(grip, l) {
     const row = grip.closest('.c-item'), box = row.parentElement;
     try { navigator.vibrate?.(15); } catch { }
     const startIdx = [...box.children].indexOf(row);
-    let startY = e.clientY, lastY = e.clientY, raf = 0, active = true;
+    let startY = e.clientY, lastY = e.clientY, raf = 0, active = true, tilt = 0, vy = 0, py = e.clientY;
     row.classList.add('dragging'); document.body.classList.add('dragging-on');
     const place = () => {
-      row.style.transform = `translateY(${lastY - startY}px)`;
+      row.style.transform = `translateY(${lastY - startY}px) rotate(${tilt.toFixed(2)}deg) scale(1.02)`;
       const me = row.getBoundingClientRect(), mid = me.top + me.height / 2;
       const prev = row.previousElementSibling, next = row.nextElementSibling;
-      const move = (ref, before) => { const t0 = row.offsetTop; box.insertBefore(row, before ? ref : ref.nextSibling); startY += row.offsetTop - t0; row.style.transform = `translateY(${lastY - startY}px)`; };
+      const move = (ref, before) => { const t0 = row.offsetTop; box.insertBefore(row, before ? ref : ref.nextSibling); startY += row.offsetTop - t0; row.style.transform = `translateY(${lastY - startY}px) rotate(${tilt.toFixed(2)}deg) scale(1.02)`; };
       if (prev && mid < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) move(prev, true);
       else if (next && mid > next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2) move(next, false);
     };
     const tick = () => {
       if (!active) return;
+      vy *= 0.8; py = lastY; const target = motionOK() ? Math.max(-7, Math.min(7, vy * 0.35)) : 0; tilt += (target - tilt) * 0.25;
+      row.style.transform = `translateY(${lastY - startY}px) rotate(${tilt.toFixed(2)}deg) scale(1.02)`;
       const bottomZone = innerHeight - 140, sp = lastY < 90 ? -10 : lastY > bottomZone ? 10 : 0;
       if (sp) { const y0 = scrollY; scrollBy(0, sp); startY -= scrollY - y0; place(); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    const onMove = (ev) => { lastY = ev.clientY; place(); };
+    const onMove = (ev) => { vy = vy * 0.5 + (ev.clientY - py) * 0.5; py = ev.clientY; lastY = ev.clientY; place(); };
     const onUp = async () => {
       if (!active) return; active = false; cancelAnimationFrame(raf);
       removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
@@ -1801,6 +1860,51 @@ function bindDrag(grip, l) {
     addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
   });
 }
+// Maintenir pour confirmer : une barre rouge se remplit ; lâcher trop tôt la vide, au bout la suppression a lieu
+const HOLD_MS = 1100;
+function holdToConfirm(el, host, fn) {
+  let t = null, t0 = 0, x0 = 0, y0 = 0, fired = false;
+  const stop = () => { clearTimeout(t); t = null; host.classList.remove('holding'); };
+  el.addEventListener('pointerdown', e => {
+    if (e.button > 0) return; fired = false; t0 = Date.now(); x0 = e.clientX; y0 = e.clientY;
+    host.style.setProperty('--hold', HOLD_MS + 'ms'); host.classList.add('holding');
+    t = setTimeout(() => { fired = true; t = null; try { navigator.vibrate?.([20, 40, 30]); } catch { } host.classList.remove('holding'); host.classList.add('removing'); setTimeout(fn, motionOK() ? 220 : 0); }, HOLD_MS);
+  });
+  el.addEventListener('pointermove', e => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, () => { if (t) stop(); }));
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  // Un vrai toucher (court) ouvre l'article ; un appui maintenu ne l'ouvre pas
+  el.addEventListener('click', e => { if (fired || Date.now() - t0 > 350) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+function holdDelete(btn, fn) {
+  if (!btn) return;
+  btn.classList.add('hold-btn');
+  btn.onclick = () => { if (!btn.classList.contains('removing')) toast('Maintenez le bouton appuyé pour supprimer'); };
+  holdToConfirm(btn, btn, fn);
+}
+// Recommencer une liste sans l'avoir terminée : on choisit ce qu'on garde
+function restartList(l) {
+  const left = l.items.filter(i => !i.checked), dishes = l.plan.filter(p => !p.done);
+  const el = sheet(`<h2>↻ Nouvelle liste</h2><p style="margin-top:0;color:var(--muted)">La liste actuelle part dans l’historique.</p>
+    ${left.length ? `<label class="check" style="padding:10px 4px"><input type="checkbox" id="rs-items" checked> Reporter les ${left.length} article${left.length > 1 ? 's' : ''} non coché${left.length > 1 ? 's' : ''}</label>` : ''}
+    ${dishes.length ? `<label class="check" style="padding:10px 4px"><input type="checkbox" id="rs-plan" checked> Garder le menu (${dishes.length} plat${dishes.length > 1 ? 's' : ''})</label>` : ''}
+    <button class="big-btn" data-ok style="margin-top:12px">Créer la nouvelle liste</button>`);
+  el.querySelector('[data-ok]').onclick = async () => {
+    const keepItems = el.querySelector('#rs-items')?.checked, keepPlan = el.querySelector('#rs-plan')?.checked;
+    closeAll(); await closeList(l, keepItems ? left : [], keepPlan ? dishes : []);
+    toast(keepItems && left.length ? `↻ Nouvelle liste · ${left.length} article${left.length > 1 ? 's' : ''} reporté${left.length > 1 ? 's' : ''}` : '↻ Nouvelle liste');
+  };
+}
+async function closeList(l, carryItems, carryPlan) {
+  const learned = learnOrder(l);
+  l.closedAt = Date.now();
+  const nl = newList();
+  for (const i of carryItems) { const { u, ckAt, ...r } = i; nl.items.push({ ...r, id: uid(), checked: false }); }
+  for (const p of carryPlan) { const { u, ...r } = p; nl.plan.push({ ...r, id: uid() }); }
+  await save(l); await save(nl); if (learned) await save(orderItem(true));
+  for (const old of allLists().slice(16)) await remove(old.id); // historique : 15 dernières courses
+  render(); return learned;
+}
 // « Courses terminées » : la liste part dans l'historique, ce qui n'a pas été trouvé passe à la suivante
 async function finishShopping(l) {
   const bought = l.items.filter(i => i.checked), left = l.items.filter(i => !i.checked), dishes = l.plan.filter(p => !p.done);
@@ -1808,14 +1912,8 @@ async function finishShopping(l) {
     + (left.length ? ` ${left.length} pas trouvé${left.length > 1 ? 's' : ''} : gardé${left.length > 1 ? 's' : ''} pour la prochaine fois.` : '')
     + (dishes.length ? ` Le menu (${dishes.length} plat${dishes.length > 1 ? 's' : ''} pas encore cuisiné${dishes.length > 1 ? 's' : ''}) est conservé.` : '');
   if (!await confirmSheet(msg, '✓ Courses terminées', false)) return;
-  const learned = learnOrder(l);
-  l.closedAt = Date.now();
-  const nl = newList();
-  for (const i of left) { const { u, ckAt, ...r } = i; nl.items.push({ ...r, id: uid(), checked: false }); }
-  for (const p of dishes) { const { u, ...r } = p; nl.plan.push({ ...r, id: uid() }); }
-  await save(l); await save(nl); if (learned) await save(orderItem(true));
-  for (const old of allLists().slice(16)) await remove(old.id); // historique : 15 dernières courses
-  render(); toast(learned ? '✓ Courses terminées · parcours mis à jour' : '✓ Courses terminées');
+  const learned = await closeList(l, left, dishes);
+  toast(learned ? '✓ Courses terminées · parcours mis à jour' : '✓ Courses terminées');
   const p = document.querySelector('.courses'); if (p) sparkle(p, 20);
 }
 // Un article ajouté sur l'autre téléphone dans une liste déjà terminée → rapatrié dans la liste en cours

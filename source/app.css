@@ -380,3 +380,52 @@ body.dragging-on .c-item:not(.dragging){transition:transform .12s}
 .c-freq .chip{font-size:.86rem;padding:6px 12px;border-style:dashed;color:var(--accent);font-weight:650}
 .c-finish{margin:16px 0 4px}
 html.fx .c-item.dragging{background:var(--glass-strong);-webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur))}
+/* v1.2.1 · maintenir pour supprimer, case à cocher à droite */
+.c-item{position:relative;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.c-item>*{position:relative;z-index:1}
+.c-item::before{content:'';position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(90deg,color-mix(in srgb,var(--danger) 18%,transparent),color-mix(in srgb,var(--danger) 34%,transparent));transform:scaleX(0);transform-origin:left;transition:transform .28s ease-out;border-radius:10px}
+.c-item.holding::before{transform:scaleX(1);transition:transform var(--hold,1.1s) cubic-bezier(.4,0,.9,1)}
+.c-item.holding .c-text{color:var(--danger)}
+.c-item.removing{animation:leave .22s ease-in forwards}
+.c-item.removing::before{transform:scaleX(1);background:color-mix(in srgb,var(--danger) 40%,transparent)}
+.c-grip{width:36px;margin-left:-6px}
+.c-grip.off{visibility:hidden}
+.c-restart{display:block;margin:12px auto 0;border:0;background:none;color:var(--muted);font-weight:650;font-size:.92rem;padding:8px 12px}
+.c-tip{text-align:center;color:var(--muted);font-size:.78rem;margin:4px 0 0}
+.toast.has-act{display:flex;align-items:center;gap:14px}
+.toast.has-act button{border:0;background:none;color:#7fe0bf;font-weight:800;font-size:.95rem;padding:4px 2px}
+/* v1.3 · fluidité : onglet qui glisse, menus qui sortent du bouton, verre qui se remplit, barre de chargement, maintenir pour supprimer */
+.tabbar{position:fixed}
+.tabbar button{position:relative;z-index:1}
+.tab-ind{position:absolute;z-index:0;border-radius:20px;background:color-mix(in srgb,var(--accent) 13%,transparent);pointer-events:none;transition:left .42s cubic-bezier(.3,.8,.3,1),right .42s cubic-bezier(.3,.8,.3,1)}
+.tab-ind.to-right{transition:right .26s cubic-bezier(.3,.9,.4,1),left .44s cubic-bezier(.5,0,.2,1) .05s}
+.tab-ind.to-left{transition:left .26s cubic-bezier(.3,.9,.4,1),right .44s cubic-bezier(.5,0,.2,1) .05s}
+.tab-ind.instant{transition:none}
+.tabbar button.on,html.fx .tabbar button.on{background:transparent;box-shadow:none}
+html.fx .tab-ind{background:color-mix(in srgb,var(--accent) 16%,var(--glass-strong));box-shadow:inset 0 1px 0 var(--glass-edge)}
+.sheet.from-origin{animation:fromOrigin .34s cubic-bezier(.2,.9,.25,1.05)}
+@keyframes fromOrigin{from{transform:scale(.12);opacity:0;border-radius:40px}60%{opacity:1}}
+.fab svg{transition:transform .3s cubic-bezier(.3,.8,.3,1.4)}
+.fab.open svg{transform:rotate(45deg)}
+.prog{position:relative;overflow:hidden;width:min(320px,100%);height:56px;border-radius:999px;background:var(--accent);color:var(--accent-text);display:flex;align-items:center;justify-content:center;transition:height .35s cubic-bezier(.3,.8,.3,1),background .3s}
+.prog.go{height:44px;background:color-mix(in srgb,var(--accent) 22%,var(--surface2));color:var(--text)}
+.prog i{position:absolute;inset:0;background:color-mix(in srgb,var(--accent) 45%,var(--surface2));transform:scaleX(0);transform-origin:left;transition:transform .25s linear}
+.prog b{position:relative;z-index:1;padding:0 16px;font-size:.98rem;mix-blend-mode:normal}
+.prog.go b{color:var(--text)}
+.prog.ok{height:52px}
+.prog.ok b{color:var(--accent-text)}
+.prog.ok i{transition:transform .2s ease-out,background .2s;background:var(--accent)}
+.c-glass{flex:none;width:30px;height:34px;color:var(--muted);--fill:0;margin-right:-2px}
+.c-glass svg{width:100%;height:100%;overflow:visible}
+.gl-liq{transform:translateY(calc((1 - var(--fill)) * 31px - 1px));transition:transform .9s cubic-bezier(.3,1.3,.5,1)}
+.gl-wave{fill:#8fdcc4;animation:wave 2.4s linear infinite}
+[data-theme=dark] .gl-wave,html.dark .gl-wave{fill:#5fbf9f}
+@keyframes wave{to{transform:translateX(16px)}}
+.c-glass.full{color:var(--accent);animation:pop .4s cubic-bezier(.3,.7,.4,1.6)}
+.big-btn.hold-btn{position:relative;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.big-btn.hold-btn>*{position:relative;z-index:1}
+.big-btn.hold-btn::before{content:'';position:absolute;inset:0;background:var(--danger);transform:scaleX(0);transform-origin:left;transition:transform .3s ease-out}
+.big-btn.hold-btn.holding::before{transform:scaleX(1);transition:transform var(--hold,1.1s) cubic-bezier(.4,0,.9,1)}
+.big-btn.hold-btn.holding,.big-btn.hold-btn.removing{color:#fff}
+.big-btn.hold-btn.removing::before{transform:scaleX(1)}
+@media (prefers-reduced-motion: reduce){.gl-wave{animation:none}}

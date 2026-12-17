@@ -367,3 +367,16 @@ html.fx .cook{background:#111}
 @media (prefers-reduced-transparency: reduce){html.fx .tabbar,html.fx .sheet,html.fx .box,html.fx .card-inner,html.fx .screen-bar{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--surface)}html.fx body::after{display:none}}
 html.fx .screen.has-hero .bt > h1,html.fx .screen.has-hero .bt > .sub{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.45),0 0 18px rgba(0,0,0,.25)}
 html.fx .card-inner{background:color-mix(in srgb,var(--surface) 88%,transparent)}
+/* v1.2 · une seule liste, mon parcours (glisser-déposer), articles fréquents */
+.c-grip{flex:none;width:44px;height:48px;display:flex;align-items:center;justify-content:center;font-size:1.35rem;color:var(--muted);touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;opacity:.7}
+.c-item.dragging{position:relative;z-index:5;background:var(--surface);border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.22);border-bottom-color:transparent;transition:none}
+.c-item.dragging .c-grip{color:var(--accent);opacity:1;cursor:grabbing}
+body.dragging-on{-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+body.dragging-on .c-item:not(.dragging){transition:transform .12s}
+.c-new{color:#c7801f}
+.c-new small{display:block;text-transform:none;letter-spacing:0;font-weight:600;font-size:.78rem;margin-top:2px;color:var(--muted)}
+.c-freq{display:flex;gap:8px;overflow-x:auto;margin:10px -2px 2px;padding:2px;scrollbar-width:none}
+.c-freq::-webkit-scrollbar{display:none}
+.c-freq .chip{font-size:.86rem;padding:6px 12px;border-style:dashed;color:var(--accent);font-weight:650}
+.c-finish{margin:16px 0 4px}
+html.fx .c-item.dragging{background:var(--glass-strong);-webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur))}
